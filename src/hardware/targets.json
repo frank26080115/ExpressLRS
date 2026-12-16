@@ -29,6 +29,33 @@
                 "platform": "esp32-c3",
                 "firmware": "Unified_ShrewForXR2_2400_RX"
             },
+            "shrewforp4": {
+                "product_name": "Shrew for P4",
+                "lua_name": "Shrew-for-P4",
+                "layout_file": "ShrewForP4.json",
+                "upload_methods": ["uart", "wifi"],
+                "min_version": "3.5.0",
+                "platform": "esp32-c3",
+                "firmware": "Unified_ShrewForP4_2400_RX"
+            },
+            "shrewforp6": {
+                "product_name": "Shrew for P6",
+                "lua_name": "Shrew-for-P6",
+                "layout_file": "ShrewForP6.json",
+                "upload_methods": ["uart", "wifi"],
+                "min_version": "3.5.0",
+                "platform": "esp32-c3",
+                "firmware": "Unified_ShrewForP6_2400_RX"
+            },
+            "shrewforp8d": {
+                "product_name": "Shrew for P8D",
+                "lua_name": "Shrew-for-P8D",
+                "layout_file": "ShrewForP8D.json",
+                "upload_methods": ["uart", "wifi"],
+                "min_version": "3.5.0",
+                "platform": "esp32-s3",
+                "firmware": "Unified_ShrewForP8D_2400_RX"
+            },
             "shrewforxr2crsf": {
                 "product_name": "Shrew for XR2 (CRSF)",
                 "lua_name": "Shrew-for-XR2-CRSF",
