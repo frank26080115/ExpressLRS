@@ -106,7 +106,7 @@ void onWsEvent(AsyncWebSocket *server,
                 {
                     wsLastPacketTime = now;
                     #if defined(TARGET_RX)
-                    custommixer_mix();
+                    customixer_signalNew();
                     // signal to other services
                     servoNewChannelsAvailable();
                     crsfRCFrameAvailable();

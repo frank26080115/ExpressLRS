@@ -7,6 +7,7 @@
 #include "stubborn_receiver.h"
 
 #include "CRSFParameters.h"
+#include "CustomMixer.h"
 #include "MeanAccumulator.h"
 #include "PFD.h"
 #include "dynpower.h"
@@ -114,7 +115,6 @@ bool crsfBatterySensorDetected = false;
 bool crsfBaroSensorDetected = false;
 
 extern bool webserverPreventAutoStart;
-extern void custommixer_mix();
 bool pwmSerialDefined = false;
 uint32_t serialBaud;
 
@@ -964,7 +964,7 @@ static void ICACHE_RAM_ATTR ProcessRfPacket_RC(OTA_Packet_s const * const otaPkt
         return;
 
     bool telemetryConfirmValue = OtaUnpackChannelData(otaPktPtr, ChannelData);
-    custommixer_mix();
+    customixer_signalNew();
     DataDlSender.ConfirmCurrentPayload(telemetryConfirmValue);
 
     bool const channelDataComplete = OtaIsChannelDataComplete(ChannelData);

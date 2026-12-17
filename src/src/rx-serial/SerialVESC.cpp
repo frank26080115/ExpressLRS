@@ -131,6 +131,9 @@ uint32_t SerialVESC::sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t
         return DURATION_IMMEDIATELY;
     }
 
+    // VESC uses the scheduled serial callback so mixing runs outside the timer ISR.
+    custommixer_task();
+
     for (int i = 0; i < 3; i++)
     {
         const vesc_cfg_t* pcfg = &(this->cfg[i]);

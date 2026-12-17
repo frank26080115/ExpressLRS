@@ -7,6 +7,7 @@
 custom_mixer_t* custom_mixer;
 uint32_t ChannelDataMixed[CRSF_NUM_CHANNELS];
 static bool armed_switch_armed = false;
+static volatile bool mixPending = false;
 
 static void custommixer_arcadetankmix();
 static void custommixer_customarmswitch();
@@ -24,16 +25,33 @@ void custommixer_init(const custom_mixer_t* cfg_ptr)
     custom_mixer = (custom_mixer_t*)cfg_ptr;
 }
 
-void custommixer_mix()
+void IRAM_ATTR customixer_signalNew()
 {
-    // copy first to make sure that even if nothing happens, the PWM code still has data to use
-    memcpy(ChannelDataMixed, ChannelData, sizeof(uint32_t) * CRSF_NUM_CHANNELS);
+    mixPending = true;
+}
 
+static void custommixer_mix()
+{
     #ifdef BUILD_CUSTOM_MIXER
     custommixer_arcadetankmix();
     custommixer_mixaux();
     custommixer_customarmswitch();
     #endif
+}
+
+void custommixer_task()
+{
+    if (!mixPending)
+        return;
+
+    // Claim the latest channels before mixing. A packet arriving during the
+    // calculation must leave work pending for the next consumer.
+    noInterrupts();
+    memcpy(ChannelDataMixed, ChannelData, sizeof(ChannelDataMixed));
+    mixPending = false;
+    interrupts();
+
+    custommixer_mix();
 }
 
 bool custommixer_isArmed()
@@ -62,10 +80,14 @@ static void custommixer_arcadetankmix()
         // no channels assigned, do nothing
         return;
     }
+    if (ch_thr > CRSF_NUM_CHANNELS || ch_str > CRSF_NUM_CHANNELS ||
+        ch_left > CRSF_NUM_CHANNELS || ch_right > CRSF_NUM_CHANNELS) {
+        return;
+    }
 
     // get the current value, or use middle value if unassigned
-    int32_t val_y = ch_thr == 0 ? CRSF_CHANNEL_VALUE_MID : ChannelData[ch_thr - 1];
-    int32_t val_x = ch_str == 0 ? CRSF_CHANNEL_VALUE_MID : ChannelData[ch_str - 1];
+    int32_t val_y = ch_thr == 0 ? CRSF_CHANNEL_VALUE_MID : ChannelDataMixed[ch_thr - 1];
+    int32_t val_x = ch_str == 0 ? CRSF_CHANNEL_VALUE_MID : ChannelDataMixed[ch_str - 1];
 
     // 0 means center
     val_y -= CRSF_CHANNEL_VALUE_MID;

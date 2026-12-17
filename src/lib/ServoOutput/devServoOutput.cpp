@@ -300,6 +300,7 @@ static void servoUsToFailsafeConfig(uint8_t ch, uint16_t us)
 
 void servoCurrentToFailsafeConfig()
 {
+    custommixer_task();
     servoCalcAllChannels(&servoUsToFailsafeConfig);
 }
 
@@ -366,6 +367,9 @@ void servosUpdate(unsigned long now)
     {
         newChannelsAvailable = false;
         lastUpdate = now;
+
+        // Use one mix for the H-bridge, arming decision and all servo outputs.
+        custommixer_task();
 
         #ifdef BUILD_SHREW_HBRIDGE
         hbridge_update(now);

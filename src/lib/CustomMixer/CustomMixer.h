@@ -14,5 +14,6 @@ void custommixer_init(const custom_mixer_t* cfg_ptr);
 void custom_mixer_to_json(const custom_mixer_t* mixer, JsonObject obj);
 void json_to_custom_mixer(JsonObjectConst obj, custom_mixer_t* mixer);
 
-void custommixer_mix();
+void customixer_signalNew();
+void custommixer_task();
 bool custommixer_isArmed();

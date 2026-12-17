@@ -17,8 +17,6 @@ public:
     uint32_t sendRCFrame(bool frameAvailable, bool frameMissed, uint32_t *channelData) override;
     void forwardMessage(const crsf_header_t *message) override;
 
-    bool sendImmediateRC() override { return true; }
-
 private:
     void processBytes(uint8_t *bytes, uint16_t size) override;
     bool processPacketPayload(const uint8_t *message, uint8_t payloadLength, uint16_t cachedLength);
