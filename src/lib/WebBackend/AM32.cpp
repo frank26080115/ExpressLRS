@@ -361,9 +361,6 @@ void am32_handleIo(AsyncWebServerRequest *request)
 
 void am32_setupServer(AsyncWebServer* srv)
 {
-    srv->on("/am32.html", WebUpdateSendContent);
-    srv->on("/am32.js", WebUpdateSendContent);
-    srv->on("/ihex.js", WebUpdateSendContent);
     srv->on("/am32io", HTTP_POST, am32_handleIo);
 }
 
