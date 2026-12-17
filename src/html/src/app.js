@@ -10,6 +10,15 @@ import './pages/info-panel.js'
 import {hideLoadingOverlay, loadJSON, showConfirm, showLoadingOverlay} from "./utils/feedback.js"
 import {_} from "./utils/libs.js"
 
+// FEATURE:HAS_IMU
+const EXTRA_FEATURE_IMU_BIT = 6
+
+function hasImuMixer() {
+    return (elrsState.settings['extra-features-avail'] & (1 << EXTRA_FEATURE_IMU_BIT)) !== 0 &&
+        !!elrsState.config['imu-mixer']
+}
+// /FEATURE:HAS_IMU
+
 @customElement('elrs-app')
 export class App extends LitElement {
     static SETTINGS_LOAD_FAILED_MESSAGE = 'Failed to load settings. Retry or power cycle device.'
@@ -81,6 +90,11 @@ export class App extends LitElement {
                             ${elrsState.config['custom-mixer'] ? html`
                                 <li><a id="menu-custom-mixer" href="#custom-mixer"><span class="mui--align-middle icon--symbols icon--symbols--shuffle"></span>Custom Mixer</a></li>
                             ` : ''}
+                            <!-- FEATURE:HAS_IMU -->
+                            ${hasImuMixer() ? html`
+                                <li><a id="menu-imu-mixer" href="#imu-mixer"><span class="mui--align-middle icon--symbols icon--symbols--imu"></span>IMU Mixer</a></li>
+                            ` : ''}
+                            <!-- /FEATURE:HAS_IMU -->
                             <!-- FEATURE:NOT IS_TX -->
                             ${elrsState.settings?.voltage_source_count > 0 ? html`
                                 <li><a id="menu-voltage" href="#voltage"><span class="mui--align-middle icon--symbols icon--symbols--voltage"></span>Voltage Calibration</a></li>
@@ -243,6 +257,10 @@ export class App extends LitElement {
                 return html`<hardware-layout></hardware-layout>`
             case 'custom-mixer':
                 return html`<custom-mixer-panel></custom-mixer-panel>`
+            // FEATURE:HAS_IMU
+            case 'imu-mixer':
+                return hasImuMixer() ? html`<imu-mixer-panel></imu-mixer-panel>` : null
+            // /FEATURE:HAS_IMU
             // FEATURE:NOT IS_TX
             // FEATURE:NOT IS_8285
             case 'am32':
@@ -289,6 +307,9 @@ export class App extends LitElement {
         if (['binding', 'options', 'wifi', 'update', 'connections', 'serial', 'buttons', 'models'].includes(route)) {
             return this.loadGeneralGroup()
         }
+        // FEATURE:HAS_IMU
+        if (route === 'imu-mixer' && hasImuMixer()) return this.loadAdvancedGroup()
+        // /FEATURE:HAS_IMU
         if (['hardware', 'custom-mixer', 'voltage', 'am32', 'vesc', 'lr1121'].includes(route)) {
             return this.loadAdvancedGroup()
         }

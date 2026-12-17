@@ -1,5 +1,8 @@
 import '../pages/hardware-layout.js'
 import '../pages/custom-mixer-panel.js'
+// FEATURE:HAS_IMU
+import '../pages/imu-mixer-panel.js'
+// /FEATURE:HAS_IMU
 
 // FEATURE:NOT IS_TX
 // FEATURE:NOT IS_8285

@@ -34,6 +34,7 @@
 
 #include "devAnalogVbat.h"
 #include "devBaro.h"
+#include "devImu.h"
 #include "devButton.h"
 #include "devLED.h"
 #include "devRXLUA.h"
@@ -91,7 +92,11 @@ device_affinity_t ui_devices[] = {
   {&Button_device, 0},
   {&AnalogVbat_device, 0},
   {&ServoOut_device, 1},
+#if defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
+  {&IMU_device, 1}, // Consume samples on the loop core alongside ServoOut.
+#else
   {&Baro_device, 0}, // must come after AnalogVbat_device to slow updates
+#endif
 #if defined(PLATFORM_ESP32) && !defined(PLATFORM_ESP32_C3)
   {&VTxSPI_device, 0},
   {&MSPVTx_device, 0}, // dependency on VTxSPI_device

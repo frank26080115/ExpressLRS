@@ -1,0 +1,260 @@
+#include "devImu.h"
+
+#if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
+
+#include "imu_bmi160.h"
+#include "imu_mixer.h"
+#include "imu_mpu6050.h"
+#include "config.h"
+#include "crsf_protocol.h"
+#include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
+
+extern bool i2c_enabled;
+
+// Only the worker selects and accesses the driver.
+static UndetectedImu undetected;
+static MPU6050 mpu6050;
+static BMI160 bmi160;
+static ImuBase *imu = &undetected;
+static TaskHandle_t imuTask;
+static QueueHandle_t samples;
+
+// Only copy data under the lock. I2C, filtering and JSON run outside it.
+static portMUX_TYPE statusLock = portMUX_INITIALIZER_UNLOCKED;
+static ImuStatus published;
+static uint32_t requestedCalibration;
+static ImuQuaternion mounting = {1, 0, 0, 0};
+static imu_mixer_t mixerSettings;
+static ImuCorrection correctionTerms;
+static constexpr uint32_t SAMPLE_TIMEOUT_US = 100000;
+
+void imu_applySettings(const imu_mixer_t &mixer)
+{
+    const ImuQuaternion q = {mixer.calibration_quaternion[0], mixer.calibration_quaternion[1],
+                             mixer.calibration_quaternion[2], mixer.calibration_quaternion[3]};
+    const ImuQuaternion normalized = q.normalized();
+    portENTER_CRITICAL(&statusLock);
+    mounting = normalized;
+    mixerSettings = mixer;
+    correctionTerms = {};
+    portEXIT_CRITICAL(&statusLock);
+}
+
+bool imu_getCorrectionTerms(ImuCorrection &terms)
+{
+    portENTER_CRITICAL(&statusLock);
+    const uint32_t timestamp = published.reading.raw.timestamp;
+    const bool detected = published.reading.raw.sensor != nullptr;
+    terms = correctionTerms;
+    portEXIT_CRITICAL(&statusLock);
+    return detected && micros() - timestamp <= SAMPLE_TIMEOUT_US;
+}
+
+bool imu_getStatus(ImuStatus &status, bool startCalibration)
+{
+    portENTER_CRITICAL(&statusLock);
+    status = published;
+    const bool busy = requestedCalibration != status.calibrationId ||
+                      status.calibration == ImuStatus::Calibration::Sampling;
+    const bool accepted = startCalibration && status.reading.raw.sensor && !busy;
+    if (accepted)
+        ++requestedCalibration;
+    if (requestedCalibration != status.calibrationId)
+    {
+        status.calibrationId = requestedCalibration;
+        status.calibration = ImuStatus::Calibration::Sampling;
+    }
+    portEXIT_CRITICAL(&statusLock);
+    return !startCalibration || accepted;
+}
+
+static void imu_thread()
+{
+    uint32_t lastSampleUs = 0;
+    while (true)
+    {
+        if (xTaskNotifyWait(0, 0, nullptr, portMAX_DELAY) != pdTRUE)
+        {
+            continue;
+        }
+        if (imu == &undetected)
+        {
+            if (bmi160.initialize())
+            {
+                imu = &bmi160;
+            }
+            else if (mpu6050.initialize())
+            {
+                imu = &mpu6050;
+            }
+            lastSampleUs = micros();
+        }
+        else
+        {
+            imu_raw_data_t sample;
+            const auto result = imu->poll(sample);
+            if (result == ImuBase::PollResult::Sample)
+            {
+                lastSampleUs = sample.timestamp;
+                // Drop the new sample if the FIFO is full.
+                xQueueSend(samples, &sample, 0);
+            }
+            else if (result == ImuBase::PollResult::Error || micros() - lastSampleUs >= SAMPLE_TIMEOUT_US)
+            {
+                // A reset sensor may keep acknowledging I2C without producing data.
+                imu = &undetected;
+            }
+        }
+        imu->sleep();
+    }
+}
+
+static bool initialize()
+{
+    // Attitude and mounting calibration are available even with the mixer off.
+    if (!i2c_enabled)
+    {
+        return false;
+    }
+
+    imu_applySettings(*config.GetImuMixer());
+    samples = xQueueCreate(8, sizeof(imu_raw_data_t));
+    if (!samples)
+    {
+        return false;
+    }
+
+    if (xTaskCreatePinnedToCore([](void *) { imu_thread(); }, "IMU", 4096, nullptr,
+                                tskIDLE_PRIORITY + 1, &imuTask, 0) != pdPASS)
+    {
+        vQueueDelete(samples);
+        samples = nullptr;
+        return false;
+    }
+
+    return true;
+}
+
+static int start()
+{
+    return DURATION_IMMEDIATELY;
+}
+
+// Runtime gyro zeroing needs a low-to-high transition on a live RC link.
+// The bias is local to this sensor session and never changes the mounting.
+static void updateDrift(const ImuReading &reading, uint8_t channel, float bias[3])
+{
+    static ImuStillSamples capture;
+    static bool armed, sampling;
+    if (connectionState != connected || !channel || channel > CRSF_NUM_CHANNELS)
+    {
+        armed = sampling = false;
+        return;
+    }
+    const uint32_t value = ChannelData[channel - 1];
+    if (value > 0 && value < CRSF_CHANNEL_VALUE_MID)
+        armed = true;
+    if (armed && value > CRSF_CHANNEL_VALUE_MID + (CRSF_CHANNEL_VALUE_MAX - CRSF_CHANNEL_VALUE_MID) / 3)
+    {
+        armed = false;
+        sampling = true;
+        capture = {};
+    }
+    if (sampling)
+    {
+        const auto result = capture.add(reading);
+        sampling = result == ImuStillSamples::Result::Sampling;
+        if (result == ImuStillSamples::Result::Ready)
+            capture.gyroBias(bias);
+    }
+}
+
+static void publish(const ImuStatus &status, const ImuCorrection &terms)
+{
+    portENTER_CRITICAL(&statusLock);
+    published = status;
+    correctionTerms = terms;
+    portEXIT_CRITICAL(&statusLock);
+}
+
+static void imu_channel_mix()
+{
+    static ImuStatus status;
+    static ImuStillSamples capture;
+    static float bias[3];
+    ImuReading &reading = status.reading;
+    imu_raw_data_t sample;
+    while (xQueueReceive(samples, &sample, 0) == pdTRUE)
+    {
+        portENTER_CRITICAL(&statusLock);
+        const uint32_t request = requestedCalibration;
+        const ImuQuaternion mount = mounting;
+        const imu_mixer_t mixer = mixerSettings;
+        portEXIT_CRITICAL(&statusLock);
+
+        uint32_t elapsedUs = sample.timestamp - reading.raw.timestamp;
+        if (sample.sensor != reading.raw.sensor || elapsedUs > SAMPLE_TIMEOUT_US)
+        {
+            // Reset the time base and tilt after detection or an acquisition gap.
+            elapsedUs = 0;
+            status.calibration = ImuStatus::Calibration::Idle;
+            status.calibrationId = request;
+            memset(bias, 0, sizeof(bias));
+            updateDrift(reading, 0, bias);
+        }
+        reading.raw = sample;
+        for (unsigned axis = 0; axis < 3; ++axis)
+        {
+            reading.accel_mps2[axis] = sample.accel[axis] * sample.accel_mps2_per_lsb;
+            reading.gyro_dps[axis] = sample.gyro[axis] * sample.gyro_dps_per_lsb - bias[axis];
+        }
+        imu_update_attitude(reading, mount, elapsedUs);
+        updateDrift(reading, mixer.ch_calibration, bias);
+
+        if (request != status.calibrationId)
+        {
+            status.calibrationId = request;
+            status.calibration = ImuStatus::Calibration::Sampling;
+            capture = {};
+        }
+        if (status.calibration == ImuStatus::Calibration::Sampling)
+        {
+            const auto result = capture.add(reading);
+            if (result == ImuStillSamples::Result::Ready)
+            {
+                status.mounting = capture.mounting();
+                status.calibration = ImuStatus::Calibration::Ready;
+            }
+            else if (result == ImuStillSamples::Result::Motion)
+                status.calibration = ImuStatus::Calibration::Motion;
+        }
+        publish(status, ImuCorrection::prepare(mixer, reading.yaw_rate_dps));
+    }
+    if (reading.raw.sensor && micros() - reading.raw.timestamp > SAMPLE_TIMEOUT_US)
+    {
+        reading = {};
+        status.calibration = ImuStatus::Calibration::Idle;
+        publish(status, {});
+    }
+}
+
+static int timeout()
+{
+    // Multiple timeouts during the worker's sleep leave only one poll pending.
+    xTaskNotify(imuTask, 0, eNoAction);
+    imu_channel_mix();
+    return 1;
+}
+
+device_t IMU_device = {
+    .initialize = initialize,
+    .start = start,
+    .event = nullptr,
+    .timeout = timeout,
+    .subscribe = EVENT_NONE
+};
+
+#endif

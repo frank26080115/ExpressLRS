@@ -1,0 +1,26 @@
+#pragma once
+
+#if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
+#include "device.h"
+#include "imu_types.h"
+#include "imu_utils.h"
+
+extern device_t IMU_device;
+
+struct ImuStatus
+{
+    ImuReading reading;
+    uint32_t calibrationId;
+    enum class Calibration { Idle, Sampling, Ready, Motion } calibration;
+    ImuQuaternion mounting;
+};
+
+struct ImuCorrection;
+bool imu_getCorrectionTerms(ImuCorrection &terms);
+
+// Copies a consistent snapshot for the web task. A calibration request can
+// fail if the sensor is offline or a capture is already running.
+bool imu_getStatus(ImuStatus &status, bool startCalibration = false);
+void imu_applySettings(const imu_mixer_t &mixer);
+
+#endif

@@ -23,7 +23,7 @@ function inferExpectedHeaderName(env, fallbackName) {
     'unknown'
 
   const role = flagEnabled(env.VITE_FEATURE_IS_TX) ? 'tx' : 'rx'
-  const suffix = flagEnabled(env.VITE_FEATURE_IS_8285) ? '-8285' : ''
+  const suffix = flagEnabled(env.VITE_FEATURE_IS_8285) ? '-8285' : flagEnabled(env.VITE_FEATURE_HAS_IMU) ? '-imu' : ''
 
   if (radio === 'unknown') return fallbackName
   return `web-${radio}-${role}${suffix}.h`
@@ -32,6 +32,8 @@ function inferExpectedHeaderName(env, fallbackName) {
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const is8285 = flagEnabled(env.VITE_FEATURE_IS_8285)
+  const hasImu = !is8285 && !flagEnabled(env.VITE_FEATURE_IS_TX) && flagEnabled(env.VITE_FEATURE_HAS_IMU)
+  env.VITE_FEATURE_HAS_IMU = hasImu
   const expectedHeaderName = inferExpectedHeaderName(env, 'esp32_fs.h')
   const excludePrefixes = is8285 ? ['am32/'] : []
 
@@ -67,7 +69,7 @@ export default defineConfig(({ command, mode }) => {
         ? [
             env.VITE_ELRS_PROXY_TARGET
               ? devProxyPlugin({ target: env.VITE_ELRS_PROXY_TARGET })
-              : devMockPlugin()
+              : devMockPlugin(hasImu)
           ]
         : []),
     ],

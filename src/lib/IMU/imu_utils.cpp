@@ -1,0 +1,94 @@
+#if defined(TARGET_NATIVE) || (defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32))
+
+#include "imu_utils.h"
+#include "MahonyAHRS.h"
+#include <math.h>
+
+ImuQuaternion ImuQuaternion::normalized() const
+{
+    const float norm = sqrtf(w*w + x*x + y*y + z*z);
+    if (!isfinite(norm) || norm < 1e-6f)
+        return {1, 0, 0, 0};
+    return {w/norm, x/norm, y/norm, z/norm};
+}
+
+// A stationary accelerometer measures up. Gravity determines tilt but cannot
+// determine a compass heading. Rotate the measured up vector to robot +Z.
+static ImuQuaternion levelRotation(const float a[3])
+{
+    const float x = a[0], y = a[1], z = a[2];
+    const float length = sqrtf(x*x + y*y + z*z);
+    if (z < -0.999f * length)
+    {
+        // Near upside down, start with the same X half-turn as the Z-down preset.
+        return ImuQuaternion{y, length - z, 0, x}.normalized();
+    }
+    return ImuQuaternion{length + z, y, -x, 0}.normalized();
+}
+
+void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32_t elapsedUs)
+{
+    constexpr float degToRad = 0.01745329252f;
+    const float *a = reading.accel_mps2;
+    const float *g = reading.gyro_dps;
+    if (elapsedUs == 0)
+    {
+        const ImuQuaternion initial = levelRotation(a);
+        MahonyAHRSreset(initial.w, initial.x, initial.y, initial.z);
+    }
+    else
+    {
+        MahonyAHRSupdateIMU(g[0]*degToRad, g[1]*degToRad, g[2]*degToRad,
+                            a[0], a[1], a[2], elapsedUs * 1e-6f);
+    }
+
+    const ImuQuaternion q = {q0, q1, q2, q3};
+    reading.quaternion = q;
+    // Robot to world = sensor to world * inverse(sensor to robot).
+    const ImuQuaternion &m = mount;
+    const float w = q.w*m.w + q.x*m.x + q.y*m.y + q.z*m.z;
+    const float x = q.x*m.w - q.w*m.x - q.y*m.z + q.z*m.y;
+    const float y = q.y*m.w - q.w*m.y - q.z*m.x + q.x*m.z;
+    const float z = q.z*m.w - q.w*m.z - q.x*m.y + q.y*m.x;
+    reading.yaw_deg = atan2f(2*(w*z + x*y), 1 - 2*(y*y + z*z)) / degToRad;
+    // Project gyro onto robot +Z directly, avoiding heading wrap at +/-180.
+    reading.yaw_rate_dps = 2*(m.x*m.z - m.w*m.y)*g[0] + 2*(m.y*m.z + m.w*m.x)*g[1]
+                         + (1 - 2*(m.x*m.x + m.y*m.y))*g[2];
+}
+
+ImuStillSamples::Result ImuStillSamples::add(const ImuReading &reading)
+{
+    if (!count)
+        startUs = reading.raw.timestamp;
+
+    // Reject movement instead of replacing a good calibration with a bad one.
+    float accel2 = 0, gyro2 = 0;
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        const float a = reading.accel_mps2[i];
+        const float g = reading.raw.gyro[i] * reading.raw.gyro_dps_per_lsb;
+        if (count && (fabsf(a - accelSum[i] / count) > 0.6f || fabsf(g - gyroSum[i] / count) > 1.5f))
+            return Result::Motion;
+        accel2 += a*a;
+        gyro2 += g*g;
+        accelSum[i] += a;
+        gyroSum[i] += g;
+    }
+    if (accel2 < 9.0f*9.0f || accel2 > 10.6f*10.6f || gyro2 > 5.0f*5.0f)
+        return Result::Motion;
+    ++count;
+    return reading.raw.timestamp - startUs >= 1000000U && count >= 50 ? Result::Ready : Result::Sampling;
+}
+
+ImuQuaternion ImuStillSamples::mounting() const
+{
+    return levelRotation(accelSum);
+}
+
+void ImuStillSamples::gyroBias(float bias[3]) const
+{
+    for (unsigned i = 0; i < 3; ++i)
+        bias[i] = gyroSum[i] / count;
+}
+
+#endif

@@ -7,6 +7,9 @@
 #include "devServoOutput.h"
 #include "../../src/rx-serial/devSerialIO.h"
 #include "AM32.h"
+#if defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
+#include "imu_wifi.h"
+#endif
 #endif
 #if defined(TARGET_TX)
 #include "handset.h"
@@ -206,6 +209,9 @@ void webbe_install(AsyncWebServer* srv)
 
     #if defined(TARGET_RX) && defined(PLATFORM_ESP32)
     am32_setupServer(srv);
+    #ifdef BUILD_SHREW_IMU
+    imu_setupServer(srv);
+    #endif
     #endif
 
     #ifdef BUILD_WEB_BACKEND_WEBSOCKET

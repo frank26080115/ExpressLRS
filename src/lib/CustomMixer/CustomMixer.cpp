@@ -1,6 +1,9 @@
 #include "device.h" // only here to force build chain to not miss the file
 #include "crsf_protocol.h"
 #include "CustomMixer.h"
+#if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+#include "imu_mixer.h"
+#endif
 #include <ArduinoJson.h>
 #include <math.h>
 
@@ -32,10 +35,21 @@ void IRAM_ATTR customixer_signalNew()
 
 static void custommixer_mix()
 {
+    #if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+    const uint8_t imuMode = imumixer_active_mode();
+    if (imuMode == IMUMIXMODE_PRE)
+        imumixer_premix();
+    #endif
+
     #ifdef BUILD_CUSTOM_MIXER
     custommixer_arcadetankmix();
     custommixer_mixaux();
     custommixer_customarmswitch();
+    #endif
+
+    #if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+    if (imuMode == IMUMIXMODE_POST)
+        imumixer_postmix();
     #endif
 }
 
@@ -87,6 +101,7 @@ static void custommixer_arcadetankmix()
 
     // get the current value, or use middle value if unassigned
     int32_t val_y = ch_thr == 0 ? CRSF_CHANNEL_VALUE_MID : ChannelDataMixed[ch_thr - 1];
+    // The IMU pre-mix stage may have adjusted steering in the working copy.
     int32_t val_x = ch_str == 0 ? CRSF_CHANNEL_VALUE_MID : ChannelDataMixed[ch_str - 1];
 
     // 0 means center

@@ -50,6 +50,9 @@
 #include "config.h"
 #include "WebBackend.h"
 #include "CustomMixer.h"
+#if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
+#include "devImu.h"
+#endif
 
 #if defined(RADIO_LR1121)
 #include "lr1121.h"
@@ -379,6 +382,64 @@ static void SampleVoltageSources(AsyncWebServerRequest *request, JsonVariant &js
 }
 #endif
 
+#if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+static void imu_mixer_to_json(JsonObject obj)
+{
+  const imu_mixer_t &mixer = *config.GetImuMixer();
+  obj["imu_mix_mode"] = mixer.imu_mix_mode;
+  obj["ch_left"] = mixer.ch_left;
+  obj["ch_right"] = mixer.ch_right;
+  obj["ch_switch"] = mixer.ch_switch;
+  obj["ch_calibration"] = mixer.ch_calibration;
+  obj["correction_gain"] = mixer.correction_gain;
+  obj["steering_intention_rate"] = mixer.steering_intention_rate;
+  obj["movement_intention_start"] = mixer.movement_intention_start;
+  obj["movement_intention_max"] = mixer.movement_intention_max;
+  obj["orientation"] = config.GetImuOrientation();
+  JsonArray quaternion = obj["calibration_quaternion"].to<JsonArray>();
+  for (unsigned i = 0; i < 4; ++i)
+    quaternion.add(mixer.calibration_quaternion[i]);
+  copyArray(config.GetImuCustomQuaternion(), 4, obj["custom_quaternion"].to<JsonArray>());
+}
+
+static bool json_to_imu_mixer(JsonObjectConst obj, imu_mixer_t &mixer, uint8_t &orientation)
+{
+  const auto inRange = [](JsonVariantConst value, unsigned maximum) {
+    return value.is<unsigned>() && value.as<unsigned>() <= maximum;
+  };
+  const auto isNumber = [](JsonVariantConst value) {
+    return value.is<float>() && isfinite(value.as<float>());
+  };
+  JsonArrayConst quaternion = obj["calibration_quaternion"].as<JsonArrayConst>();
+  if (!inRange(obj["imu_mix_mode"], IMUMIXMODE_POST) ||
+      !inRange(obj["ch_left"], 32) || !inRange(obj["ch_right"], 32) ||
+      !inRange(obj["ch_switch"], 32) || !inRange(obj["ch_calibration"], 32) ||
+      !isNumber(obj["correction_gain"]) || !isNumber(obj["steering_intention_rate"]) ||
+      !inRange(obj["movement_intention_start"], 500) || !inRange(obj["movement_intention_max"], 500) ||
+      (!obj["orientation"].isUnbound() && !inRange(obj["orientation"], 6)) ||
+      quaternion.size() != 4)
+    return false;
+
+  for (unsigned i = 0; i < 4; ++i)
+  {
+    if (!isNumber(quaternion[i]))
+      return false;
+    mixer.calibration_quaternion[i] = quaternion[i].as<float>();
+  }
+  orientation = obj["orientation"] | 0;
+  mixer.imu_mix_mode = obj["imu_mix_mode"];
+  mixer.ch_left = obj["ch_left"];
+  mixer.ch_right = obj["ch_right"];
+  mixer.ch_switch = obj["ch_switch"];
+  mixer.ch_calibration = obj["ch_calibration"];
+  mixer.correction_gain = obj["correction_gain"];
+  mixer.steering_intention_rate = obj["steering_intention_rate"];
+  mixer.movement_intention_start = obj["movement_intention_start"];
+  mixer.movement_intention_max = obj["movement_intention_max"];
+  return true;
+}
+#endif
+
 static void GetConfiguration(AsyncWebServerRequest *request)
 {
   const bool exportMode = request->hasArg("export");
@@ -475,6 +536,9 @@ static void GetConfiguration(AsyncWebServerRequest *request)
 
     JsonObject mixerObj = cfg["custom-mixer"].to<JsonObject>();
     custom_mixer_to_json(config.GetCustomMixer(), mixerObj);
+#if defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+    imu_mixer_to_json(cfg["imu-mixer"].to<JsonObject>());
+#endif
 
     cfg["fixed-packet-rate"] = config.GetFixedPacketRate();
 
@@ -582,6 +646,9 @@ static void GetConfiguration(AsyncWebServerRequest *request)
     {
       extra_feature_flags |= 1 << 5;
     }
+    #endif
+    #if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+    extra_feature_flags |= 1 << 6;
     #endif
     settings["extra-features-avail"] = extra_feature_flags;
 
@@ -717,6 +784,27 @@ static void JsonUidToConfig(JsonVariant &json)
 }
 static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &json)
 {
+#if defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+  // Validate before any other settings (particularly the UID) can be committed.
+  if (!json["imu-mixer"].isUnbound())
+  {
+    imu_mixer_t mixer;
+    uint8_t orientation;
+    if (!json_to_imu_mixer(json["imu-mixer"].as<JsonObjectConst>(), mixer, orientation))
+    {
+      request->send(400, "text/plain", "Invalid IMU mixer settings");
+      return;
+    }
+    config.SetImuMixer(&mixer, orientation);
+    imu_applySettings(mixer);
+    if (json.size() == 1)
+    {
+      config.Commit();
+      request->send(200, "text/plain", "Configuration updated");
+      return;
+    }
+  }
+#endif
   uint8_t protocol = json["serial-protocol"] | 0;
   config.SetSerialProtocol((eSerialProtocol)protocol);
 

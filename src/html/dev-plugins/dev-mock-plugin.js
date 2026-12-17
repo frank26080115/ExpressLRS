@@ -5,7 +5,7 @@ import FEATURES from "../features.js";
 // Use this when you need a hardware-free UI workflow or deterministic test
 // data. Do not use it to validate behavior that depends on a real device or
 // real network timing.
-export function devMockPlugin() {
+export function devMockPlugin(hasImu) {
     const PAGE_LOAD_DELAY_MS = 450
     const MODULE_LOAD_DELAY_MS = 800
     let cwGetRequestCount = 0
@@ -100,6 +100,17 @@ export function devMockPlugin() {
             ]
         }
     }
+    if (hasImu) {
+        stubState.settings['extra-features-avail'] = 1 << 6
+        stubState.config['imu-mixer'] = {
+            imu_mix_mode: 0, ch_left: 0, ch_right: 0, ch_switch: 0, ch_calibration: 0,
+            correction_gain: 0, steering_intention_rate: 0,
+            movement_intention_start: 0, movement_intention_max: 500,
+            orientation: 0, calibration_quaternion: [1, 0, 0, 0], custom_quaternion: [1, 0, 0, 0]
+        }
+    }
+    let imuCalibrationId = 0
+    let imuReadyAt = 0
     let networkQueryCount = 0
     const hardwareState = {
         serial_rx: 3,
@@ -237,6 +248,27 @@ export function devMockPlugin() {
                     req.on('end', () => resolve(data))
                 })
 
+                if (hasImu && method === 'GET' && url.startsWith('/imu?')) {
+                    const cmd = new URLSearchParams(url.split('?')[1]).get('cmd')
+                    if (cmd === 'calibrate') {
+                        if (Date.now() < imuReadyAt) return sendText(res, 'Calibration already running', 409)
+                        ++imuCalibrationId
+                        imuReadyAt = Date.now() + 1000
+                    } else if (cmd !== 'data') {
+                        return sendText(res, 'Expected cmd=data or cmd=calibrate', 400)
+                    }
+                    const ready = imuCalibrationId && Date.now() >= imuReadyAt
+                    const tilt = [Math.cos(Math.PI / 12), Math.sin(Math.PI / 12), 0, 0]
+                    return sendJSON(res, {
+                        sensor: 'BMI160', i2c_enabled: true, timestamp_us: (Date.now() * 1000) >>> 0,
+                        quaternion: tilt, yaw_deg: 0, yaw_rate_dps: 0,
+                        accel_raw: [0, 8192, 14189], accel_mps2: [0, 4.903, 8.493],
+                        gyro_raw: [0, 0, 0], gyro_dps: [0, 0, 0],
+                        calibration_id: imuCalibrationId,
+                        calibration: !imuCalibrationId ? 'idle' : ready ? 'ready' : 'sampling',
+                        mount_quaternion: ready ? tilt : undefined
+                    })
+                }
                 if (method === 'GET' && url === '/config?export') {
                     return sendJSON(res, stubState.config)
                 }

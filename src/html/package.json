@@ -8,6 +8,7 @@
     "dev:tx": "VITE_FEATURE_IS_TX=true VITE_FEATURE_HAS_LR1121=true vite",
     "dev:rx": "VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_SX128X=true VITE_FEATURE_IS_8285=true vite",
     "dev:rx-esp32": "VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_SX128X=true VITE_FEATURE_IS_8285=false vite",
+    "dev:rx-imu": "cross-env VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_SX128X=true VITE_FEATURE_HAS_IMU=true vite",
     "dev:tx:css-shake": "VITE_DEV_CSS_TREE_SHAKE=true VITE_FEATURE_IS_TX=true VITE_FEATURE_HAS_LR1121=true VITE_FEATURE_HAS_SUBGHZ=true vite",
     "dev:rx:css-shake": "VITE_DEV_CSS_TREE_SHAKE=true VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_SX128X=true VITE_FEATURE_IS_8285=true vite",
     "dev:rx-esp32:css-shake": "VITE_DEV_CSS_TREE_SHAKE=true VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_SX128X=true VITE_FEATURE_IS_8285=false vite",
@@ -21,13 +22,14 @@
     "build:lr1121-rx": "npm run check:syntax && npm run check:lint && npm run clean && cross-env ELRS_WEB_HEADER_OUT=headers/web-lr1121-rx.h VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_LR1121=true vite build",
     "build:sx128x-tx": "npm run check:syntax && npm run check:lint && npm run clean && cross-env ELRS_WEB_HEADER_OUT=headers/web-sx128x-tx.h VITE_FEATURE_IS_TX=true VITE_FEATURE_HAS_SX128X=true vite build",
     "build:sx128x-rx": "npm run check:syntax && npm run check:lint && npm run clean && cross-env ELRS_WEB_HEADER_OUT=headers/web-sx128x-rx.h VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_SX128X=true vite build",
+    "build:sx128x-rx-imu": "npm run check:syntax && npm run check:lint && npm run clean && cross-env ELRS_WEB_HEADER_OUT=headers/web-sx128x-rx-imu.h VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_SX128X=true VITE_FEATURE_HAS_IMU=true vite build",
     "build:sx127x-tx": "npm run check:syntax && npm run check:lint && npm run clean && cross-env ELRS_WEB_HEADER_OUT=headers/web-sx127x-tx.h VITE_FEATURE_IS_TX=true VITE_FEATURE_HAS_SX127X=true vite build",
     "build:sx127x-rx": "npm run check:syntax && npm run check:lint && npm run clean && cross-env ELRS_WEB_HEADER_OUT=headers/web-sx127x-rx.h VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_SX127X=true vite build",
     "build:sx128x-tx-8285": "npm run check:syntax && npm run check:lint && npm run clean && cross-env ELRS_WEB_HEADER_OUT=headers/web-sx128x-tx-8285.h VITE_FEATURE_IS_TX=true VITE_FEATURE_HAS_SX128X=true VITE_FEATURE_IS_8285=true vite build",
     "build:sx128x-rx-8285": "npm run check:syntax && npm run check:lint && npm run clean && cross-env ELRS_WEB_HEADER_OUT=headers/web-sx128x-rx-8285.h VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_SX128X=true VITE_FEATURE_IS_8285=true vite build",
     "build:sx127x-tx-8285": "npm run check:syntax && npm run check:lint && npm run clean && cross-env ELRS_WEB_HEADER_OUT=headers/web-sx127x-tx-8285.h VITE_FEATURE_IS_TX=true VITE_FEATURE_HAS_SX127X=true VITE_FEATURE_IS_8285=true vite build",
     "build:sx127x-rx-8285": "npm run check:syntax && npm run check:lint && npm run clean && cross-env ELRS_WEB_HEADER_OUT=headers/web-sx127x-rx-8285.h VITE_FEATURE_IS_TX=false VITE_FEATURE_HAS_SX127X=true VITE_FEATURE_IS_8285=true vite build",
-    "build:all": "npm run build:lr1121-tx && npm run build:lr1121-rx && npm run build:sx128x-tx && npm run build:sx128x-rx && npm run build:sx127x-tx && npm run build:sx127x-rx && npm run build:sx128x-tx-8285 && npm run build:sx128x-rx-8285 && npm run build:sx127x-tx-8285 && npm run build:sx127x-rx-8285",
+    "build:all": "npm run build:lr1121-tx && npm run build:lr1121-rx && npm run build:sx128x-tx && npm run build:sx128x-rx && npm run build:sx128x-rx-imu && npm run build:sx127x-tx && npm run build:sx127x-rx && npm run build:sx128x-tx-8285 && npm run build:sx128x-rx-8285 && npm run build:sx127x-tx-8285 && npm run build:sx127x-rx-8285",
     "preview": "vite preview"
   },
   "dependencies": {

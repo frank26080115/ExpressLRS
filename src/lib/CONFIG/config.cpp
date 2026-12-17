@@ -1369,6 +1369,11 @@ RxConfig::SetDefaults(bool commit)
 
     m_config.teamraceChannel = AUX7; // CH11
 
+#if defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+    m_config.imu_mixer.movement_intention_max = 500;
+    m_config.imu_mixer.calibration_quaternion[0] = 1.0f;
+    m_config.imu_custom_quaternion[0] = 1.0f;
+#endif
     SetOtherDefaults();
 
     if (commit)
@@ -1540,6 +1545,18 @@ void RxConfig::SetCustomMixer(const custom_mixer_t* ptr)
     }
     m_modified = EVENT_CONFIG_MODEL_CHANGED;
 }
+
+#if defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+void RxConfig::SetImuMixer(const imu_mixer_t* mixer, uint8_t orientation)
+{
+    m_config.imu_mixer = *mixer;
+    m_config.imu_orientation = orientation;
+    // Keep the last calibration available while a fixed mounting preset is selected.
+    if (orientation == 0)
+        memcpy(m_config.imu_custom_quaternion, mixer->calibration_quaternion, sizeof(m_config.imu_custom_quaternion));
+    m_modified |= EVENT_CONFIG_MODEL_CHANGED;
+}
+#endif
 
 void RxConfig::SetVescCfg(const uint32_t* ptr)
 {

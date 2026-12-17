@@ -12,6 +12,9 @@
 #endif
 
 #include "CustomMixer_types.h"
+#if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+#include "imu_types.h"
+#endif
 
 // CONFIG_MAGIC is ORed with CONFIG_VERSION in the version field
 #define CONFIG_MAGIC_MASK   (0b11U << 30)
@@ -291,6 +294,11 @@ typedef struct __attribute__((packed)) {
 
     custom_mixer_t custom_mixer;
     uint32_t vesc_cfg[6] __attribute__((aligned(4))); // 3x per VESC, so up to 6 needed, each uint32_t is actually a vesc_cfg_t
+#if defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+    imu_mixer_t imu_mixer;
+    uint8_t imu_orientation; // 0 = custom, then +Z, -Z, +X, -X, +Y, -Y up
+    float imu_custom_quaternion[4] __attribute__((aligned(4)));
+#endif
 
 } rx_config_t;
 
@@ -334,6 +342,11 @@ public:
 
     int8_t GetFixedPacketRate() const { return m_config.fixedPacketRate; }
     const custom_mixer_t* GetCustomMixer() const { return &(m_config.custom_mixer); }
+#if defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+    const imu_mixer_t* GetImuMixer() const { return &m_config.imu_mixer; }
+    uint8_t GetImuOrientation() const { return m_config.imu_orientation; }
+    const float* GetImuCustomQuaternion() const { return m_config.imu_custom_quaternion; }
+#endif
     const uint32_t* GetVescCfg() const { return (const uint32_t*)(m_config.vesc_cfg); }
     const uint8_t GetVescCfgExtras() const { return m_config.vescConfigExtras; }
 
@@ -365,6 +378,9 @@ public:
     void SetOtherDefaults();
     void SetFixedPacketRate(int8_t x);
     void SetCustomMixer(const custom_mixer_t*);
+#if defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
+    void SetImuMixer(const imu_mixer_t* mixer, uint8_t orientation = 0);
+#endif
     void SetVescCfg(const uint32_t*);
     void SetVescCfgExtras(uint8_t x);
 
