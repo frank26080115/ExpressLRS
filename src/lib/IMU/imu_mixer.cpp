@@ -6,22 +6,21 @@
 
 // 10% of the standard CRSF stick travel from center, rounded to 82 counts.
 static constexpr int32_t STEERING_10_PERCENT = (CRSF_CHANNEL_VALUE_MAX - CRSF_CHANNEL_VALUE_MIN + 10) / 20;
-static constexpr int32_t SCALE = 1000;
+static constexpr float FULL_GAIN = 1000.0f;
 
 ImuCorrection ImuCorrection::prepare(const imu_mixer_t &mixer, float yawRateDps)
 {
-    // Distribute gain over (intended rate - measured rate) and keep both
-    // terms in thousandths of a CRSF count.
-    const float gain = mixer.correction_gain * SCALE;
-    const float intended = mixer.steering_intention_rate * gain;
-    // With +Z up, positive yaw is a left turn. Positive steering speeds up
-    // the left wheel and slows the right, so a right turn is positive here.
-    const float measured = -yawRateDps * gain;
-    if (!isfinite(intended) || !isfinite(measured) ||
-        fabsf(intended) >= 2147483648.0f || fabsf(measured) >= 2147483648.0f)
+    const float rateAt10 = mixer.steering_intention_rate;
+    if (!mixer.correction_gain || !isfinite(rateAt10) || rateAt10 == 0)
         return {};
 
-    return {int32_t(roundf(intended)), int32_t(roundf(measured)),
+    // With +Z up, positive yaw is a left turn. Positive steering speeds up
+    // the left wheel and slows the right, so a right turn is positive here.
+    const float measured = -yawRateDps * STEERING_10_PERCENT / rateAt10;
+    if (!isfinite(measured))
+        return {};
+
+    return {measured, mixer.correction_gain,
             mixer.movement_intention_start, mixer.movement_intention_max};
 }
 
@@ -29,19 +28,21 @@ ImuCorrection ImuCorrection::prepare(const imu_mixer_t &mixer, float yawRateDps)
 int32_t ImuCorrection::calculate(int32_t throttle, int32_t steering) const
 {
     const int32_t movement = abs(throttle) + abs(steering);
-    if (movement <= start)
+    if (!gain || movement <= start)
         return 0;
 
-    int64_t error = int64_t(steering) * intendedAt10 - int64_t(STEERING_10_PERCENT) * measured;
-    int64_t divisor = STEERING_10_PERCENT * SCALE;
+    // Both sides of the error are in stick counts. Apply the gain and ramp
+    // before rounding so fractional stick corrections keep their precision.
+    float correction = (steering - measuredSteering) * (gain / FULL_GAIN);
     // Equal or reversed thresholds give a step immediately above the deadzone.
     if (movement < maximum)
-    {
-        error *= movement - start;
-        divisor *= maximum - start;
-    }
-    // Round signed offsets symmetrically, including half-count corrections.
-    return (error + (error < 0 ? -divisor / 2 : divisor / 2)) / divisor;
+        correction *= float(movement - start) / (maximum - start);
+
+    // More than the entire extended channel range cannot change the clamped output.
+    constexpr int32_t limit = CRSF_CHANNEL_VALUE_EXT_MAX - CRSF_CHANNEL_VALUE_EXT_MIN;
+    if (correction > limit) return limit;
+    if (correction < -limit) return -limit;
+    return int32_t(roundf(correction));
 }
 #endif
 

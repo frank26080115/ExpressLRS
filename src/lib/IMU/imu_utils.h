@@ -1,6 +1,7 @@
 #pragma once
 
 #include "imu_base.h"
+#include "imu_types.h"
 
 // All rotations are scalar first. The mounting rotation maps sensor axes to robot axes.
 struct ImuQuaternion
@@ -8,6 +9,8 @@ struct ImuQuaternion
     float w, x, y, z;
     ImuQuaternion normalized() const;
 };
+
+ImuQuaternion imu_mounting(const imu_mixer_t &mixer);
 
 struct ImuReading
 {

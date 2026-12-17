@@ -30,14 +30,15 @@ static ImuQuaternion mounting = {1, 0, 0, 0};
 static imu_mixer_t mixerSettings;
 static ImuCorrection correctionTerms;
 static constexpr uint32_t SAMPLE_TIMEOUT_US = 100000;
+static constexpr uint32_t PREVIEW_TIMEOUT_US = 500000;
+static bool detectedOnce;
+static uint32_t firstDetectionUs;
 
 void imu_applySettings(const imu_mixer_t &mixer)
 {
-    const ImuQuaternion q = {mixer.calibration_quaternion[0], mixer.calibration_quaternion[1],
-                             mixer.calibration_quaternion[2], mixer.calibration_quaternion[3]};
-    const ImuQuaternion normalized = q.normalized();
+    const ImuQuaternion mount = imu_mounting(mixer);
     portENTER_CRITICAL(&statusLock);
-    mounting = normalized;
+    mounting = mount;
     mixerSettings = mixer;
     correctionTerms = {};
     portEXIT_CRITICAL(&statusLock);
@@ -57,6 +58,11 @@ bool imu_getStatus(ImuStatus &status, bool startCalibration)
 {
     portENTER_CRITICAL(&statusLock);
     status = published;
+    if (status.reading.raw.sensor && uint32_t(micros() - status.reading.raw.timestamp) >= PREVIEW_TIMEOUT_US)
+    {
+        status.reading = {};
+        status.error = true;
+    }
     const bool busy = requestedCalibration != status.calibrationId ||
                       status.calibration == ImuStatus::Calibration::Sampling;
     const bool accepted = startCalibration && status.reading.raw.sensor && !busy;
@@ -91,6 +97,16 @@ static void imu_thread()
                 imu = &mpu6050;
             }
             lastSampleUs = micros();
+            if (imu != &undetected)
+            {
+                portENTER_CRITICAL(&statusLock);
+                if (!detectedOnce)
+                {
+                    detectedOnce = true;
+                    firstDetectionUs = lastSampleUs;
+                }
+                portEXIT_CRITICAL(&statusLock);
+            }
         }
         else
         {
@@ -231,11 +247,23 @@ static void imu_channel_mix()
             else if (result == ImuStillSamples::Result::Motion)
                 status.calibration = ImuStatus::Calibration::Motion;
         }
+        status.error = false;
         publish(status, ImuCorrection::prepare(mixer, reading.yaw_rate_dps));
     }
-    if (reading.raw.sensor && micros() - reading.raw.timestamp > SAMPLE_TIMEOUT_US)
+    // Correction expires independently at SAMPLE_TIMEOUT_US. Keep the last
+    // orientation for the preview until its own timeout, then latch the error.
+    if (!reading.raw.sensor && !status.error)
+    {
+        portENTER_CRITICAL(&statusLock);
+        status.error = detectedOnce && uint32_t(micros() - firstDetectionUs) >= PREVIEW_TIMEOUT_US;
+        portEXIT_CRITICAL(&statusLock);
+        if (status.error)
+            publish(status, {});
+    }
+    if (reading.raw.sensor && uint32_t(micros() - reading.raw.timestamp) >= PREVIEW_TIMEOUT_US)
     {
         reading = {};
+        status.error = true;
         status.calibration = ImuStatus::Calibration::Idle;
         publish(status, {});
     }

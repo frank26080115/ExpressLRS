@@ -5,6 +5,32 @@
 void setUp() {}
 void tearDown() {}
 
+static void test_mounting_presets()
+{
+    imu_mixer_t mixer = {};
+    mixer.calibration_quaternion[0] = 0.8f;
+    mixer.calibration_quaternion[1] = 0.6f;
+    const int up[][3] = {
+        {0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}
+    };
+    for (unsigned i = 0; i < 6; ++i)
+    {
+        mixer.preset_orientation = static_cast<imu_orientation_t>(i + 1);
+        ImuReading reading = {};
+        for (unsigned axis = 0; axis < 3; ++axis)
+        {
+            reading.accel_mps2[axis] = up[i][axis] * 9.80665f;
+            reading.gyro_dps[axis] = up[i][axis] * 90;
+        }
+        imu_update_attitude(reading, imu_mounting(mixer), 0);
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, 90, reading.yaw_rate_dps);
+    }
+    mixer.preset_orientation = IMU_CUSTOM;
+    const ImuQuaternion custom = imu_mounting(mixer);
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.8f, custom.w);
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.6f, custom.x);
+}
+
 static void test_mount_and_yaw()
 {
     const float up[][3] = {
@@ -64,35 +90,58 @@ static void test_motion_rejection_and_bias()
     TEST_ASSERT_FLOAT_WITHIN(0.001f, -1, bias[2]);
 }
 
+static void test_gain_as_fraction_of_stick_error()
+{
+    imu_mixer_t mixer = {};
+    mixer.steering_intention_rate = 10;
+    mixer.correction_gain = 1000;
+    // 15% stick (123 counts) commands 15 deg/s. At 10 deg/s the 5% shortfall
+    // is 41 counts, or 20.5 counts at half gain, rounded away from zero.
+    TEST_ASSERT_EQUAL_INT32(41, ImuCorrection::prepare(mixer, -10).calculate(0, 123));
+    TEST_ASSERT_EQUAL_INT32(0, ImuCorrection::prepare(mixer, -15).calculate(0, 123));
+    TEST_ASSERT_EQUAL_INT32(-41, ImuCorrection::prepare(mixer, -20).calculate(0, 123));
+    mixer.correction_gain = 500;
+    TEST_ASSERT_EQUAL_INT32(21, ImuCorrection::prepare(mixer, -10).calculate(0, 123));
+    TEST_ASSERT_EQUAL_INT32(-21, ImuCorrection::prepare(mixer, 10).calculate(0, -123));
+    // A faster robot with the same proportional shortfall needs the same correction.
+    mixer.steering_intention_rate = 100;
+    TEST_ASSERT_EQUAL_INT32(21, ImuCorrection::prepare(mixer, -100).calculate(0, 123));
+    mixer.correction_gain = -500;
+    TEST_ASSERT_EQUAL_INT32(-21, ImuCorrection::prepare(mixer, -100).calculate(0, 123));
+    mixer.steering_intention_rate = 0;
+    TEST_ASSERT_EQUAL_INT32(0, ImuCorrection::prepare(mixer, -100).calculate(0, 123));
+}
+
 static void test_steering_correction()
 {
     imu_mixer_t mixer = {};
-    mixer.correction_gain = 0.5f;
+    mixer.correction_gain = 500;
     mixer.steering_intention_rate = 100;
     mixer.movement_intention_start = 50;
     mixer.movement_intention_max = 150;
 
     // A 10% right turn requests 100 deg/s clockwise. A gyro reading of
-    // -80 deg/s leaves a 20 deg/s error and 10 counts of full correction.
+    // -80 deg/s leaves 16.4 counts of error, corrected by half at full movement.
     const ImuCorrection turn = ImuCorrection::prepare(mixer, -80);
     TEST_ASSERT_EQUAL_INT32(0, turn.calculate(0, 0));
     TEST_ASSERT_EQUAL_INT32(0, turn.calculate(-25, 25));
-    TEST_ASSERT_EQUAL_INT32(5, turn.calculate(-18, 82));
-    TEST_ASSERT_EQUAL_INT32(10, turn.calculate(68, 82));
-    TEST_ASSERT_EQUAL_INT32(10, turn.calculate(500, 82));
-    TEST_ASSERT_EQUAL_INT32(-40, turn.calculate(500, 0));
-    TEST_ASSERT_EQUAL_INT32(-15, turn.calculate(500, 41));
-    TEST_ASSERT_EQUAL_INT32(60, turn.calculate(500, 164));
-    TEST_ASSERT_EQUAL_INT32(-10, ImuCorrection::prepare(mixer, 80).calculate(500, -82));
+    TEST_ASSERT_EQUAL_INT32(4, turn.calculate(-18, 82));
+    TEST_ASSERT_EQUAL_INT32(8, turn.calculate(68, 82));
+    TEST_ASSERT_EQUAL_INT32(8, turn.calculate(500, 82));
+    TEST_ASSERT_EQUAL_INT32(-33, turn.calculate(500, 0));
+    TEST_ASSERT_EQUAL_INT32(-12, turn.calculate(500, 41));
+    TEST_ASSERT_EQUAL_INT32(49, turn.calculate(500, 164));
+    TEST_ASSERT_EQUAL_INT32(-8, ImuCorrection::prepare(mixer, 80).calculate(500, -82));
     TEST_ASSERT_EQUAL_INT32(0, ImuCorrection::prepare(mixer, -100).calculate(500, 82));
     // Driving straight with an unintended left turn calls for right steering.
-    TEST_ASSERT_EQUAL_INT32(40, ImuCorrection::prepare(mixer, 80).calculate(500, 0));
+    TEST_ASSERT_EQUAL_INT32(33, ImuCorrection::prepare(mixer, 80).calculate(500, 0));
 }
 
 static void test_ramp_step_and_rounding()
 {
     imu_mixer_t mixer = {};
-    mixer.correction_gain = 0.5f;
+    mixer.correction_gain = 500;
+    mixer.steering_intention_rate = 82;
     mixer.movement_intention_start = mixer.movement_intention_max = 10;
     TEST_ASSERT_EQUAL_INT32(0, ImuCorrection::prepare(mixer, 3).calculate(10, 0));
     TEST_ASSERT_EQUAL_INT32(2, ImuCorrection::prepare(mixer, 3).calculate(11, 0));
@@ -106,8 +155,10 @@ static void test_ramp_step_and_rounding()
 int main()
 {
     UNITY_BEGIN();
+    RUN_TEST(test_mounting_presets);
     RUN_TEST(test_mount_and_yaw);
     RUN_TEST(test_motion_rejection_and_bias);
+    RUN_TEST(test_gain_as_fraction_of_stick_error);
     RUN_TEST(test_steering_correction);
     RUN_TEST(test_ramp_step_and_rounding);
     return UNITY_END();

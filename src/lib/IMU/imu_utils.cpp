@@ -12,6 +12,24 @@ ImuQuaternion ImuQuaternion::normalized() const
     return {w/norm, x/norm, y/norm, z/norm};
 }
 
+ImuQuaternion imu_mounting(const imu_mixer_t &mixer)
+{
+    constexpr float s = 0.70710678f; // sin(45 degrees) = cos(45 degrees)
+    switch (mixer.preset_orientation)
+    {
+    case IMU_Z_UP:   return {1, 0, 0, 0};
+    case IMU_Z_DOWN: return {0, 1, 0, 0};
+    case IMU_X_UP:   return {s, 0, -s, 0};
+    case IMU_X_DOWN: return {s, 0, s, 0};
+    case IMU_Y_UP:   return {s, s, 0, 0};
+    case IMU_Y_DOWN: return {s, -s, 0, 0};
+    case IMU_CUSTOM:
+        return ImuQuaternion{mixer.calibration_quaternion[0], mixer.calibration_quaternion[1],
+                             mixer.calibration_quaternion[2], mixer.calibration_quaternion[3]}.normalized();
+    }
+    return {1, 0, 0, 0};
+}
+
 // A stationary accelerometer measures up. Gravity determines tilt but cannot
 // determine a compass heading. Rotate the measured up vector to robot +Z.
 static ImuQuaternion levelRotation(const float a[3])

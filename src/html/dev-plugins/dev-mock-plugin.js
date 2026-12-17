@@ -106,7 +106,7 @@ export function devMockPlugin(hasImu) {
             imu_mix_mode: 0, ch_left: 0, ch_right: 0, ch_switch: 0, ch_calibration: 0,
             correction_gain: 0, steering_intention_rate: 0,
             movement_intention_start: 0, movement_intention_max: 500,
-            orientation: 0, calibration_quaternion: [1, 0, 0, 0], custom_quaternion: [1, 0, 0, 0]
+            preset_orientation: 0, calibration_quaternion: [1, 0, 0, 0]
         }
     }
     let imuCalibrationId = 0
@@ -260,10 +260,7 @@ export function devMockPlugin(hasImu) {
                     const ready = imuCalibrationId && Date.now() >= imuReadyAt
                     const tilt = [Math.cos(Math.PI / 12), Math.sin(Math.PI / 12), 0, 0]
                     return sendJSON(res, {
-                        sensor: 'BMI160', i2c_enabled: true, timestamp_us: (Date.now() * 1000) >>> 0,
-                        quaternion: tilt, yaw_deg: 0, yaw_rate_dps: 0,
-                        accel_raw: [0, 8192, 14189], accel_mps2: [0, 4.903, 8.493],
-                        gyro_raw: [0, 0, 0], gyro_dps: [0, 0, 0],
+                        quaternion: tilt,
                         calibration_id: imuCalibrationId,
                         calibration: !imuCalibrationId ? 'idle' : ready ? 'ready' : 'sampling',
                         mount_quaternion: ready ? tilt : undefined

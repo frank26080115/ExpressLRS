@@ -9,6 +9,7 @@ extern device_t IMU_device;
 
 struct ImuStatus
 {
+    bool error;
     ImuReading reading;
     uint32_t calibrationId;
     enum class Calibration { Idle, Sampling, Ready, Motion } calibration;

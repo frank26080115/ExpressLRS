@@ -395,14 +395,13 @@ static void imu_mixer_to_json(JsonObject obj)
   obj["steering_intention_rate"] = mixer.steering_intention_rate;
   obj["movement_intention_start"] = mixer.movement_intention_start;
   obj["movement_intention_max"] = mixer.movement_intention_max;
-  obj["orientation"] = config.GetImuOrientation();
+  obj["preset_orientation"] = static_cast<uint8_t>(mixer.preset_orientation);
   JsonArray quaternion = obj["calibration_quaternion"].to<JsonArray>();
   for (unsigned i = 0; i < 4; ++i)
     quaternion.add(mixer.calibration_quaternion[i]);
-  copyArray(config.GetImuCustomQuaternion(), 4, obj["custom_quaternion"].to<JsonArray>());
 }
 
-static bool json_to_imu_mixer(JsonObjectConst obj, imu_mixer_t &mixer, uint8_t &orientation)
+static bool json_to_imu_mixer(JsonObjectConst obj, imu_mixer_t &mixer)
 {
   const auto inRange = [](JsonVariantConst value, unsigned maximum) {
     return value.is<unsigned>() && value.as<unsigned>() <= maximum;
@@ -414,9 +413,9 @@ static bool json_to_imu_mixer(JsonObjectConst obj, imu_mixer_t &mixer, uint8_t &
   if (!inRange(obj["imu_mix_mode"], IMUMIXMODE_POST) ||
       !inRange(obj["ch_left"], 32) || !inRange(obj["ch_right"], 32) ||
       !inRange(obj["ch_switch"], 32) || !inRange(obj["ch_calibration"], 32) ||
-      !isNumber(obj["correction_gain"]) || !isNumber(obj["steering_intention_rate"]) ||
+      !obj["correction_gain"].is<int16_t>() || !isNumber(obj["steering_intention_rate"]) ||
       !inRange(obj["movement_intention_start"], 500) || !inRange(obj["movement_intention_max"], 500) ||
-      (!obj["orientation"].isUnbound() && !inRange(obj["orientation"], 6)) ||
+      !inRange(obj["preset_orientation"], IMU_Y_DOWN) ||
       quaternion.size() != 4)
     return false;
 
@@ -426,7 +425,7 @@ static bool json_to_imu_mixer(JsonObjectConst obj, imu_mixer_t &mixer, uint8_t &
       return false;
     mixer.calibration_quaternion[i] = quaternion[i].as<float>();
   }
-  orientation = obj["orientation"] | 0;
+  mixer.preset_orientation = static_cast<imu_orientation_t>(obj["preset_orientation"].as<uint8_t>());
   mixer.imu_mix_mode = obj["imu_mix_mode"];
   mixer.ch_left = obj["ch_left"];
   mixer.ch_right = obj["ch_right"];
@@ -789,13 +788,12 @@ static void UpdateConfiguration(AsyncWebServerRequest *request, JsonVariant &jso
   if (!json["imu-mixer"].isUnbound())
   {
     imu_mixer_t mixer;
-    uint8_t orientation;
-    if (!json_to_imu_mixer(json["imu-mixer"].as<JsonObjectConst>(), mixer, orientation))
+    if (!json_to_imu_mixer(json["imu-mixer"].as<JsonObjectConst>(), mixer))
     {
       request->send(400, "text/plain", "Invalid IMU mixer settings");
       return;
     }
-    config.SetImuMixer(&mixer, orientation);
+    config.SetImuMixer(&mixer);
     imu_applySettings(mixer);
     if (json.size() == 1)
     {

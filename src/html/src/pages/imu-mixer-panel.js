@@ -19,9 +19,32 @@ const orientations = [
     ['Y is down', [s, -s, 0, 0]]
 ]
 
+// Sensor-to-world times the inverse of the selected sensor-to-robot rotation.
+function mounted([w, x, y, z], [a, b, c, d]) {
+    return [
+        w*a + x*b + y*c + z*d,
+        x*a - w*b - y*d + z*c,
+        y*a - w*c - z*b + x*d,
+        z*a - w*d - x*c + y*b
+    ]
+}
+
+function angles(q) {
+    const length = Math.hypot(...q)
+    const [w, x, y, z] = q.map(value => value / length)
+    const sinPitch = 2 * (w*y - z*x)
+    const radians = [
+        Math.atan2(2 * (w*x + y*z), 1 - 2 * (x*x + y*y)),
+        Math.asin(Math.max(-1, Math.min(1, sinPitch))),
+        Math.atan2(2 * (w*z + x*y), 1 - 2 * (y*y + z*z))
+    ]
+    return radians.map(angle => (angle * 180 / Math.PI).toFixed(1).replace(/^-0\.0$/, '0.0'))
+}
+
 @customElement('imu-mixer-panel')
 class ImuMixerPanel extends LitElement {
     mixer = elrsState.config['imu-mixer']
+    orientation = this.mixer.preset_orientation
     mode = this.mixer.imu_mix_mode
     driftChannel = this.mixer.ch_calibration
     calibrationId = null
@@ -35,7 +58,7 @@ class ImuMixerPanel extends LitElement {
     connectedCallback() {
         super.connectedCallback()
         this.readImu()
-        this.timer = setInterval(() => this.readImu(), 1000)
+        this.timer = setInterval(() => this.readImu(), 500)
     }
 
     disconnectedCallback() {
@@ -89,7 +112,8 @@ class ImuMixerPanel extends LitElement {
             return
         } else if (data.calibration === 'ready') {
             this.pendingMount = data.mount_quaternion
-            this.querySelector('#orientation').value = '0'
+            this.orientation = 0
+            this.querySelector('#preset_orientation').value = '0'
             this.message = ''
         } else {
             this.message = 'Motion detected. Keep the robot still and try again.'
@@ -100,22 +124,20 @@ class ImuMixerPanel extends LitElement {
     liveData() {
         const data = this.reading
         if (data === undefined) return html`<p>Checking IMU…</p>`
-        if (!data) return html`<p>Unable to read the IMU. Retrying…</p>`
-        if (!data.sensor) return html`<p>${data.i2c_enabled ? 'No IMU detected. Retrying…' : 'I²C is disabled. Configure SDA and SCL in Connections.'}</p>`
-        const vector = (values, digits) => values.map(value => value.toFixed(digits)).join(', ')
+        if (!data || data.error) return html`<p>IMU Error</p>`
+        if (!data.quaternion) return html`<p>No IMU</p>`
+        const mount = orientations[this.orientation][1] ?? this.pendingMount ?? this.mixer.calibration_quaternion
+        const row = (name, q) => html`
+            <tr><th scope="row">${name}</th>${angles(q).map(value => html`<td>${value}°</td>`)}</tr>
+        `
         return html`
-            <div class="imu-live">
-                <strong>${data.sensor}</strong>
-                <div>Yaw with saved mounting <b>${data.yaw_deg.toFixed(1)}°</b> · Turn rate ${data.yaw_rate_dps.toFixed(2)} °/s</div>
-                <div>Sensor quaternion (w, x, y, z) ${vector(data.quaternion, 4)}</div>
-                <details>
-                    <summary>Sensor readings (X, Y, Z)</summary>
-                    <div>Acceleration (m/s²) ${vector(data.accel_mps2, 2)}</div>
-                    <div>Gyro (°/s) ${vector(data.gyro_dps, 2)}</div>
-                    <div>Raw acceleration ${data.accel_raw.join(', ')}</div>
-                    <div>Raw gyro ${data.gyro_raw.join(', ')}</div>
-                </details>
-            </div>
+            <table class="imu-live">
+                <thead><tr><th></th><th>Roll</th><th>Pitch</th><th>Yaw</th></tr></thead>
+                <tbody>
+                    ${row('Raw', data.quaternion)}
+                    ${row('Mounted', mounted(data.quaternion, mount))}
+                </tbody>
+            </table>
         `
     }
 
@@ -135,11 +157,14 @@ class ImuMixerPanel extends LitElement {
                 imu-mixer-panel .imu-live {
                     font-variant-numeric: tabular-nums;
                     line-height: 1.7;
-                    padding: 12px;
+                    width: 100%;
+                    text-align: right;
                     margin-bottom: 12px;
                     background: #f5f5f5;
                 }
-                imu-mixer-panel summary { cursor: pointer; }
+                imu-mixer-panel .imu-live th { text-align: right; }
+                imu-mixer-panel .imu-live th:first-child { text-align: left; }
+                imu-mixer-panel .imu-live td { width: 24%; }
             </style>
             <div class="mui-panel mui--text-title">IMU Mixer</div>
             <div class="mui-panel">
@@ -160,9 +185,13 @@ class ImuMixerPanel extends LitElement {
 
                     <h3>Steering correction</h3>
                     <div class="imu-fields">
-                        ${this.number('correction_gain', 'Correction gain', true)}
-                        ${this.number('steering_intention_rate', 'Turn rate at 10% steering (°/s)', true)}
+                        ${this.number('correction_gain', 'Correction gain (%)', {digits: 1, min: -3276.8, max: 3276.7})}
+                        ${this.number('steering_intention_rate', 'Turn rate at 10% steering (°/s)', {digits: 2})}
                     </div>
+                    <p>At full movement intention, 100.0% corrects the entire steering error and 50.0% corrects half.
+                        A negative gain reverses the correction. Set the gain or turn rate to 0 to disable correction.</p>
+                    <p>For example, if 10% steering gives 10 °/s and you command 15% but measure only 10 °/s,
+                        a gain of 100.0% adds 5% of stick travel. A gain of 50.0% adds 2.5%.</p>
                     <p>Record the robot spinning steadily at 10% steering. Divide 360 by the seconds per full turn.
                         For example, one turn in 2 seconds gives <strong>180 °/s</strong>.</p>
                     <p>If you measured at 20% steering, enter half the measured rate. At 5%, enter twice the measured rate.</p>
@@ -174,10 +203,10 @@ class ImuMixerPanel extends LitElement {
                     </div>
 
                     <h3>IMU mounting</h3>
-                    ${this.select('orientation', 'Mounting orientation', orientations.map(([label]) => label))}
+                    ${this.select('preset_orientation', 'Mounting orientation', orientations.map(([label]) => label))}
                     ${this.liveData()}
                     <p>Yaw is relative and may drift. Mounting calibration sets the up axis. Place the robot on a level surface and hold it still for one second.</p>
-                    <button type="button" class="mui-btn mui-btn--primary" ?disabled=${!this.reading?.sensor || calibrating}
+                    <button type="button" class="mui-btn mui-btn--primary" ?disabled=${!this.reading?.quaternion || calibrating}
                             @click=${() => this.readImu(true)}>Calibrate mounting</button>
                     <div role="status">${this.message || (this.pendingMount ? 'Custom mounting measured. Save with custom selected to apply it.' : '')}</div>
                     <h3>Runtime switches</h3>
@@ -211,19 +240,22 @@ class ImuMixerPanel extends LitElement {
         if (event.target.name === 'imu_mix_mode') {
             this.mode = Number(event.target.value)
             this.requestUpdate()
+        } else if (event.target.name === 'preset_orientation') {
+            this.orientation = Number(event.target.value)
+            this.requestUpdate()
         } else if (event.target.name === 'ch_calibration') {
             this.driftChannel = Number(event.target.value)
             this.requestUpdate()
         }
     }
 
-    number(name, label, decimal = false) {
+    number(name, label, {digits = 0, min = digits ? nothing : 0, max = digits ? nothing : 500} = {}) {
+        const value = name === 'correction_gain' ? this.mixer[name] / 10 : this.mixer[name]
         return html`
             <div class="mui-textfield">
                 <input type="number" name=${name} id=${name} required
-                       min=${decimal ? nothing : 0} max=${decimal ? nothing : 500}
-                       step=${decimal ? 0.01 : 1} .value=${this.mixer[name].toFixed(decimal ? 2 : 0)}
-                       @change=${decimal ? this.formatDecimal : nothing}>
+                       min=${min} max=${max} step=${1 / 10 ** digits} .value=${value.toFixed(digits)}
+                       @change=${digits ? this.formatDecimal : nothing}>
                 <label for=${name}>${label}</label>
             </div>
         `
@@ -231,21 +263,26 @@ class ImuMixerPanel extends LitElement {
 
     formatDecimal(event) {
         const input = event.target
-        if (Number.isFinite(input.valueAsNumber)) input.value = input.valueAsNumber.toFixed(2)
+        const digits = input.name === 'correction_gain' ? 1 : 2
+        if (Number.isFinite(input.valueAsNumber)) input.value = input.valueAsNumber.toFixed(digits)
+    }
+
+    configValue(name, value) {
+        // Firmware stores gain in tenths of a percent.
+        return name === 'correction_gain' ? Math.round(Number(value) * 10) : Number(value)
     }
 
     checkChanged() {
         const form = this.querySelector('form')
         return !!this.pendingMount || !form.checkValidity() || Array.from(new FormData(form)).some(([key, value]) =>
-            Number(value) !== Number(this.mixer[key].toFixed(2)))
+            this.configValue(key, value) !== Number(this.mixer[key].toFixed(2)))
     }
 
     save(event) {
         event.preventDefault()
         const mixer = {...this.mixer}
-        for (const [name, value] of new FormData(event.target)) mixer[name] = Number(value)
-        if (mixer.orientation === 0 && this.pendingMount) mixer.custom_quaternion = this.pendingMount
-        mixer.calibration_quaternion = orientations[mixer.orientation][1] ?? mixer.custom_quaternion
+        for (const [name, value] of new FormData(event.target)) mixer[name] = this.configValue(name, value)
+        if (mixer.preset_orientation === 0 && this.pendingMount) mixer.calibration_quaternion = this.pendingMount
         saveConfig({'imu-mixer': mixer}, () => {
             this.mixer = mixer
             this.pendingMount = null

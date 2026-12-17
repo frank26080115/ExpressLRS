@@ -2,11 +2,11 @@
 
 #include "imu_types.h"
 
-// Prepare the floating-point terms once per IMU sample.
+// Convert yaw to equivalent steering once per IMU sample.
 struct ImuCorrection
 {
-    int32_t intendedAt10;
-    int32_t measured;
+    float measuredSteering;
+    int16_t gain;
     uint16_t start;
     uint16_t maximum;
 
