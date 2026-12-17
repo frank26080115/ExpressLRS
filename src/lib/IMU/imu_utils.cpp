@@ -44,6 +44,45 @@ static ImuQuaternion levelRotation(const float a[3])
     return ImuQuaternion{length + z, y, -x, 0}.normalized();
 }
 
+// Robot to world = sensor to world * inverse(sensor to robot).
+static ImuQuaternion robotToWorld(const ImuQuaternion &q, const ImuQuaternion &m)
+{
+    return {
+        q.w*m.w + q.x*m.x + q.y*m.y + q.z*m.z,
+        q.x*m.w - q.w*m.x - q.y*m.z + q.z*m.y,
+        q.y*m.w - q.w*m.y - q.z*m.x + q.x*m.z,
+        q.z*m.w - q.w*m.z - q.x*m.y + q.y*m.x
+    };
+}
+
+static float yawRadians(const ImuQuaternion &q)
+{
+    return atan2f(2*(q.w*q.z + q.x*q.y), 1 - 2*(q.y*q.y + q.z*q.z));
+}
+
+static int16_t encodeAngle(float radians)
+{
+    // EdgeTX ignores 0xFFFF. Send zero for the tiny angle that rounds to -1.
+    const int16_t value = int16_t(roundf(radians * 10000.0f));
+    return value == -1 ? 0 : htobe16(value);
+}
+
+crsf_sensor_attitude_t imu_crsf_attitude(const ImuReading &reading, const ImuQuaternion &mount, bool error)
+{
+    if (error || !reading.raw.sensor)
+    {
+        // Outside the physical angle range, for EdgeTX logical switches.
+        const int16_t fault = htobe16(error ? INT16_MIN : INT16_MAX);
+        return {fault, fault, fault};
+    }
+
+    const ImuQuaternion q = robotToWorld(reading.quaternion, mount).normalized();
+    const float sinPitch = 2*(q.w*q.y - q.z*q.x);
+    const float pitch = asinf(fmaxf(-1, fminf(1, sinPitch)));
+    const float roll = atan2f(2*(q.w*q.x + q.y*q.z), 1 - 2*(q.x*q.x + q.y*q.y));
+    return {encodeAngle(pitch), encodeAngle(roll), encodeAngle(yawRadians(q))};
+}
+
 void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32_t elapsedUs)
 {
     constexpr float degToRad = 0.01745329252f;
@@ -60,15 +99,9 @@ void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32
                             a[0], a[1], a[2], elapsedUs * 1e-6f);
     }
 
-    const ImuQuaternion q = {q0, q1, q2, q3};
-    reading.quaternion = q;
-    // Robot to world = sensor to world * inverse(sensor to robot).
+    reading.quaternion = {q0, q1, q2, q3};
+    reading.yaw_deg = yawRadians(robotToWorld(reading.quaternion, mount)) / degToRad;
     const ImuQuaternion &m = mount;
-    const float w = q.w*m.w + q.x*m.x + q.y*m.y + q.z*m.z;
-    const float x = q.x*m.w - q.w*m.x - q.y*m.z + q.z*m.y;
-    const float y = q.y*m.w - q.w*m.y - q.z*m.x + q.x*m.z;
-    const float z = q.z*m.w - q.w*m.z - q.x*m.y + q.y*m.x;
-    reading.yaw_deg = atan2f(2*(w*z + x*y), 1 - 2*(y*y + z*z)) / degToRad;
     // Project gyro onto robot +Z directly, avoiding heading wrap at +/-180.
     reading.yaw_rate_dps = 2*(m.x*m.z - m.w*m.y)*g[0] + 2*(m.y*m.z + m.w*m.x)*g[1]
                          + (1 - 2*(m.x*m.x + m.y*m.y))*g[2];

@@ -14,6 +14,7 @@ struct ImuCorrection
     int32_t calculate(int32_t throttle, int32_t steering) const;
 };
 
+uint8_t imumixer_configured_mode();
 uint8_t imumixer_active_mode();
 int32_t imumixer_getCorrection(int32_t throttle, int32_t steering);
 void imumixer_premix();

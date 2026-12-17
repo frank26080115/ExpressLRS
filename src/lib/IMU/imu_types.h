@@ -38,7 +38,7 @@ typedef struct __attribute__((packed))
     uint16_t movement_intention_start; // “Movement Intention” means how far away from center the throttle or steering is, sum the absolutes of these up. The “Movement Intention Start Point” is a deadzone for this. Between “Movement Intention Start Point” and “Movement Intention Max Point”, the correction gain is ramped from 0 to the actual correction gain set.
     uint16_t movement_intention_max;
     float calibration_quaternion[4]; // Custom sensor-to-robot rotation [w, x, y, z]. Presets leave it intact.
-    uint8_t ch_switch; // 0 means unassigned, otherwise, this enables or disables the IMU functionality
+    uint8_t ch_switch; // Optional steering correction switch. Does not affect attitude telemetry.
     uint8_t ch_calibration; // Runtime gyro drift calibration switch, 0 disables it. Never changes the mounting rotation.
     imu_orientation_t preset_orientation; // 0 uses calibration_quaternion.
 } imu_mixer_t;

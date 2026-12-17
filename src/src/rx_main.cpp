@@ -2454,6 +2454,11 @@ void loop()
         DBGLN("Timer locked");
     }
 
+#if defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
+    if (!DataDlSender.IsActive())
+        imu_sendTelemetry(now);
+#endif
+
     uint8_t nextPlayloadSize = 0;
     if (!DataDlSender.IsActive() && otaConnector.GetNextPayload(&nextPlayloadSize, DataDlBuffer))
     {

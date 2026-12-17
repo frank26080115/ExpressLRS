@@ -6,6 +6,7 @@
 #include "imu_mixer.h"
 #include "imu_mpu6050.h"
 #include "config.h"
+#include "CRSFRouter.h"
 #include "crsf_protocol.h"
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
@@ -30,7 +31,7 @@ static ImuQuaternion mounting = {1, 0, 0, 0};
 static imu_mixer_t mixerSettings;
 static ImuCorrection correctionTerms;
 static constexpr uint32_t SAMPLE_TIMEOUT_US = 100000;
-static constexpr uint32_t PREVIEW_TIMEOUT_US = 500000;
+static constexpr uint32_t STATUS_TIMEOUT_US = 500000;
 static bool detectedOnce;
 static uint32_t firstDetectionUs;
 
@@ -58,7 +59,7 @@ bool imu_getStatus(ImuStatus &status, bool startCalibration)
 {
     portENTER_CRITICAL(&statusLock);
     status = published;
-    if (status.reading.raw.sensor && uint32_t(micros() - status.reading.raw.timestamp) >= PREVIEW_TIMEOUT_US)
+    if (status.reading.raw.sensor && uint32_t(micros() - status.reading.raw.timestamp) >= STATUS_TIMEOUT_US)
     {
         status.reading = {};
         status.error = true;
@@ -75,6 +76,26 @@ bool imu_getStatus(ImuStatus &status, bool startCalibration)
     }
     portEXIT_CRITICAL(&statusLock);
     return !startCalibration || accepted;
+}
+
+// Run independently of the sampling task so an enabled mixer can report
+// a missing IMU even when the I2C bus never started.
+void imu_sendTelemetry(uint32_t nowMs)
+{
+    static constexpr uint32_t intervalMs = 200;
+    static uint32_t lastSentMs;
+    if (nowMs - lastSentMs < intervalMs || connectionState != connected ||
+        !connectionHasModelMatch || !teamraceHasModelMatch || ExpressLRS_currTlmDenom <= 1 ||
+        config.GetForceTlmOff() || imumixer_configured_mode() == IMUMIXMODE_OFF)
+        return;
+
+    ImuStatus status;
+    imu_getStatus(status, false);
+    CRSF_MK_FRAME_T(crsf_sensor_attitude_t) frame = {};
+    frame.p = imu_crsf_attitude(status.reading, imu_mounting(*config.GetImuMixer()), status.error);
+    crsfRouter.SetHeaderAndCrc(&frame.h, CRSF_FRAMETYPE_ATTITUDE, CRSF_FRAME_SIZE(sizeof(frame.p)));
+    crsfRouter.deliverMessageTo(CRSF_ADDRESS_RADIO_TRANSMITTER, &frame.h);
+    lastSentMs = nowMs;
 }
 
 static void imu_thread()
@@ -251,16 +272,16 @@ static void imu_channel_mix()
         publish(status, ImuCorrection::prepare(mixer, reading.yaw_rate_dps));
     }
     // Correction expires independently at SAMPLE_TIMEOUT_US. Keep the last
-    // orientation for the preview until its own timeout, then latch the error.
+    // orientation for the preview and telemetry until their shared timeout.
     if (!reading.raw.sensor && !status.error)
     {
         portENTER_CRITICAL(&statusLock);
-        status.error = detectedOnce && uint32_t(micros() - firstDetectionUs) >= PREVIEW_TIMEOUT_US;
+        status.error = detectedOnce && uint32_t(micros() - firstDetectionUs) >= STATUS_TIMEOUT_US;
         portEXIT_CRITICAL(&statusLock);
         if (status.error)
             publish(status, {});
     }
-    if (reading.raw.sensor && uint32_t(micros() - reading.raw.timestamp) >= PREVIEW_TIMEOUT_US)
+    if (reading.raw.sensor && uint32_t(micros() - reading.raw.timestamp) >= STATUS_TIMEOUT_US)
     {
         reading = {};
         status.error = true;

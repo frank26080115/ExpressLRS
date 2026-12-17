@@ -23,5 +23,6 @@ bool imu_getCorrectionTerms(ImuCorrection &terms);
 // fail if the sensor is offline or a capture is already running.
 bool imu_getStatus(ImuStatus &status, bool startCalibration = false);
 void imu_applySettings(const imu_mixer_t &mixer);
+void imu_sendTelemetry(uint32_t nowMs);
 
 #endif

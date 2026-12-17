@@ -56,7 +56,8 @@ static bool validChannel(uint8_t channel)
     return channel && channel <= CRSF_NUM_CHANNELS;
 }
 
-// Read the input snapshot before either mixing stage can overwrite the switch.
+// Only steering correction follows the runtime switch. Keep reporting attitude
+// and sensor faults while the driver has correction switched off.
 uint8_t imumixer_active_mode()
 {
     const imu_mixer_t &mixer = *config.GetImuMixer();
@@ -68,6 +69,12 @@ uint8_t imumixer_active_mode()
         if (value == CRSF_CHANNEL_VALUE_UNSET || value <= CRSF_CHANNEL_VALUE_MID)
             return IMUMIXMODE_OFF;
     }
+    return imumixer_configured_mode();
+}
+
+uint8_t imumixer_configured_mode()
+{
+    const imu_mixer_t &mixer = *config.GetImuMixer();
     if (mixer.imu_mix_mode == IMUMIXMODE_POST)
         return IMUMIXMODE_POST;
 

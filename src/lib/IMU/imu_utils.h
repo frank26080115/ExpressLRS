@@ -2,6 +2,7 @@
 
 #include "imu_base.h"
 #include "imu_types.h"
+#include "crsf_protocol.h"
 
 // All rotations are scalar first. The mounting rotation maps sensor axes to robot axes.
 struct ImuQuaternion
@@ -23,6 +24,7 @@ struct ImuReading
 };
 
 void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32_t elapsedUs);
+crsf_sensor_attitude_t imu_crsf_attitude(const ImuReading &reading, const ImuQuaternion &mount, bool error);
 
 class ImuStillSamples
 {
