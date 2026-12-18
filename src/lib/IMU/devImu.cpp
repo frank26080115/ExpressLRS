@@ -3,6 +3,7 @@
 #if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
 
 #include "imu_bmi160.h"
+#include "imu_lsm6dsv16x.h"
 #include "imu_mixer.h"
 #include "imu_mpu6050.h"
 #include "config.h"
@@ -19,6 +20,7 @@ extern bool i2c_enabled;
 static UndetectedImu undetected;
 static MPU6050 mpu6050;
 static BMI160 bmi160;
+static LSM6DSV16X lsm6dsv16x;
 static ImuBase *imu = &undetected;
 static TaskHandle_t imuTask;
 static QueueHandle_t samples;
@@ -109,7 +111,12 @@ static void imu_thread()
         }
         if (imu == &undetected)
         {
-            if (bmi160.initialize())
+            // Prefer the on-chip fusion engine when both kinds are wired.
+            if (lsm6dsv16x.initialize())
+            {
+                imu = &lsm6dsv16x;
+            }
+            else if (bmi160.initialize())
             {
                 imu = &bmi160;
             }
@@ -131,10 +138,13 @@ static void imu_thread()
         }
         else
         {
-            imu_raw_data_t sample;
+            imu_raw_data_t sample = {};
             const auto result = imu->poll(sample);
             if (result == ImuBase::PollResult::Sample)
             {
+                // Queue the capability with the measurement. The worker may
+                // have switched drivers by the time the main loop consumes it.
+                sample.hasInternalAHRS = imu->canPerformAHRS();
                 lastSampleUs = sample.timestamp;
                 // Drop the new sample if the FIFO is full.
                 xQueueSend(samples, &sample, 0);
@@ -217,7 +227,7 @@ static void publish(const ImuStatus &status, const ImuCorrection &terms)
     portEXIT_CRITICAL(&statusLock);
 }
 
-static void imu_channel_mix()
+static void imu_process_samples()
 {
     static ImuStatus status;
     static ImuStillSamples capture;
@@ -246,10 +256,12 @@ static void imu_channel_mix()
         for (unsigned axis = 0; axis < 3; ++axis)
         {
             reading.accel_mps2[axis] = sample.accel[axis] * sample.accel_mps2_per_lsb;
-            reading.gyro_dps[axis] = sample.gyro[axis] * sample.gyro_dps_per_lsb - bias[axis];
+            // Use the chip's live bias instead of stacking a manual zero on it.
+            reading.gyro_dps[axis] = sample.gyroDps(axis) - (sample.hasGyroBias ? 0.0f : bias[axis]);
         }
         imu_update_attitude(reading, mount, elapsedUs);
-        updateDrift(reading, mixer.ch_calibration, bias);
+        if (!sample.hasGyroBias)
+            updateDrift(reading, mixer.ch_calibration, bias);
 
         if (request != status.calibrationId)
         {
@@ -294,7 +306,7 @@ static int timeout()
 {
     // Multiple timeouts during the worker's sleep leave only one poll pending.
     xTaskNotify(imuTask, 0, eNoAction);
-    imu_channel_mix();
+    imu_process_samples();
     return 1;
 }
 

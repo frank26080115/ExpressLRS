@@ -15,12 +15,12 @@ void ImuI2CBase::sleep() const
     vTaskDelay(1);
 }
 
-bool ImuI2CBase::detect(uint8_t idRegister, uint8_t expectedId)
+bool ImuI2CBase::detect(uint8_t idRegister, uint8_t expectedId, uint8_t addressLow)
 {
-    constexpr uint8_t addresses[] = {0x68, 0x69};
-    for (uint8_t address : addresses)
+    // The address select pin supplies bit zero of the 7-bit address.
+    for (uint8_t pin = 0; pin < 2; ++pin)
     {
-        m_address = address;
+        m_address = addressLow | pin;
         uint8_t id;
         if (readRegister(idRegister, &id, 1) && id == expectedId)
         {

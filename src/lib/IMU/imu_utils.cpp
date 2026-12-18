@@ -88,18 +88,25 @@ void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32
     constexpr float degToRad = 0.01745329252f;
     const float *a = reading.accel_mps2;
     const float *g = reading.gyro_dps;
-    if (elapsedUs == 0)
+    if (reading.raw.hasInternalAHRS)
     {
-        const ImuQuaternion initial = levelRotation(a);
-        MahonyAHRSreset(initial.w, initial.x, initial.y, initial.z);
+        reading.quaternion = reading.raw.attitude;
     }
     else
     {
-        MahonyAHRSupdateIMU(g[0]*degToRad, g[1]*degToRad, g[2]*degToRad,
-                            a[0], a[1], a[2], elapsedUs * 1e-6f);
+        if (elapsedUs == 0)
+        {
+            const ImuQuaternion initial = levelRotation(a);
+            MahonyAHRSreset(initial.w, initial.x, initial.y, initial.z);
+        }
+        else
+        {
+            MahonyAHRSupdateIMU(g[0]*degToRad, g[1]*degToRad, g[2]*degToRad,
+                                a[0], a[1], a[2], elapsedUs * 1e-6f);
+        }
+        reading.quaternion = {q0, q1, q2, q3};
     }
 
-    reading.quaternion = {q0, q1, q2, q3};
     reading.yaw_deg = yawRadians(robotToWorld(reading.quaternion, mount)) / degToRad;
     const ImuQuaternion &m = mount;
     // Project gyro onto robot +Z directly, avoiding heading wrap at +/-180.
@@ -117,7 +124,7 @@ ImuStillSamples::Result ImuStillSamples::add(const ImuReading &reading)
     for (unsigned i = 0; i < 3; ++i)
     {
         const float a = reading.accel_mps2[i];
-        const float g = reading.raw.gyro[i] * reading.raw.gyro_dps_per_lsb;
+        const float g = reading.raw.gyroDps(i);
         if (count && (fabsf(a - accelSum[i] / count) > 0.6f || fabsf(g - gyroSum[i] / count) > 1.5f))
             return Result::Motion;
         accel2 += a*a;

@@ -4,13 +4,7 @@
 #include "imu_types.h"
 #include "crsf_protocol.h"
 
-// All rotations are scalar first. The mounting rotation maps sensor axes to robot axes.
-struct ImuQuaternion
-{
-    float w, x, y, z;
-    ImuQuaternion normalized() const;
-};
-
+// The mounting rotation maps sensor axes to robot axes.
 ImuQuaternion imu_mounting(const imu_mixer_t &mixer);
 
 struct ImuReading
