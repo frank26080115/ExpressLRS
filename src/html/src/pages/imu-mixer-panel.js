@@ -49,6 +49,8 @@ class ImuMixerPanel extends LitElement {
     calibrationId = null
     pendingMount = null
     message = ''
+    sensorName = ''
+    readError = ''
 
     createRenderRoot() {
         return this
@@ -84,16 +86,37 @@ class ImuMixerPanel extends LitElement {
             const response = await fetch(`/imu?cmd=${calibrate ? 'calibrate' : 'data'}`, {
                 cache: 'no-store', signal: request.signal
             })
-            if (!response.ok) throw new Error(await response.text())
+            if (calibrate && response.status === 409) {
+                const message = await response.text()
+                if (this.request === request) this.message = message
+                return
+            }
+            if (!response.ok) {
+                if (this.request !== request) return
+                this.reading = null
+                this.readError = `Receiver error (HTTP ${response.status})`
+                if (calibrate) this.message = 'Unable to start calibration.'
+                return
+            }
             const data = await response.json()
             if (this.request !== request) return
+            if (!data || typeof data !== 'object' || Array.isArray(data) ||
+                (data.quaternion != null && (!Array.isArray(data.quaternion) ||
+                    data.quaternion.length !== 4 || !data.quaternion.every(Number.isFinite)))) {
+                throw new SyntaxError('Invalid IMU response')
+            }
+            this.readError = ''
+            this.sensorName = data.sensor || ''
             this.reading = data
             if (calibrate) this.calibrationId = data.calibration_id
             if (this.calibrationId != null) this.updateCalibration(data)
         } catch (error) {
             if (this.request !== request) return
             this.reading = null
-            if (calibrate) this.message = error.message || 'Unable to start calibration.'
+            if (request.signal.aborted) this.readError = 'Network timeout'
+            else if (error instanceof SyntaxError) this.readError = 'Invalid receiver response'
+            else this.readError = 'Network error'
+            if (calibrate) this.message = 'Unable to start calibration.'
             else if (this.calibrationId != null) this.message = 'Waiting for calibration status…'
         } finally {
             clearTimeout(timeout)
@@ -124,21 +147,33 @@ class ImuMixerPanel extends LitElement {
 
     liveData() {
         const data = this.reading
-        if (data === undefined) return html`<p>Checking IMU…</p>`
-        if (!data || data.error) return html`<p>IMU Error</p>`
-        if (!data.quaternion) return html`<p>No IMU</p>`
+        let status = this.readError
+        if (!status) {
+            if (data === undefined) status = 'Checking IMU…'
+            else if (data.error === true) status = 'IMU Error'
+            else if (!data.quaternion) status = this.sensorName ? 'Waiting for data…' : 'No IMU'
+        }
+        const raw = status ? null : data.quaternion
         const mount = orientations[this.orientation][1] ?? this.pendingMount ?? this.mixer.calibration_quaternion
         const row = (name, q) => html`
-            <tr><th scope="row">${name}</th>${angles(q).map(value => html`<td>${value}°</td>`)}</tr>
+            <tr><th scope="row">${name}</th>${q
+                ? angles(q).map(value => html`<td>${value}°</td>`)
+                : html`<td>—</td><td>—</td><td>—</td>`}</tr>
         `
         return html`
-            <table class="imu-live">
-                <thead><tr><th></th><th>Roll</th><th>Pitch</th><th>Yaw</th></tr></thead>
-                <tbody>
-                    ${row('Raw', data.quaternion)}
-                    ${row('Mounted', mounted(data.quaternion, mount))}
-                </tbody>
-            </table>
+            <div class="imu-live">
+                <table aria-label="IMU attitude">
+                    <thead><tr><th></th><th>Roll</th><th>Pitch</th><th>Yaw</th></tr></thead>
+                    <tbody>
+                        ${row('Raw', raw)}
+                        ${row('Mounted', raw && mounted(raw, mount))}
+                    </tbody>
+                </table>
+                <div class="imu-status" role="status">
+                    <strong>${this.sensorName}</strong>
+                    <span>${status}</span>
+                </div>
+            </div>
         `
     }
 
@@ -158,14 +193,25 @@ class ImuMixerPanel extends LitElement {
                 imu-mixer-panel .imu-live {
                     font-variant-numeric: tabular-nums;
                     line-height: 1.7;
-                    width: 100%;
-                    text-align: right;
                     margin-bottom: 12px;
+                    padding: 8px 12px;
                     background: #f5f5f5;
                 }
+                imu-mixer-panel .imu-live table {
+                    width: 100%;
+                    table-layout: fixed;
+                    text-align: right;
+                    background: transparent;
+                }
                 imu-mixer-panel .imu-live th { text-align: right; }
-                imu-mixer-panel .imu-live th:first-child { text-align: left; }
-                imu-mixer-panel .imu-live td { width: 24%; }
+                imu-mixer-panel .imu-live th:first-child { width: 28%; text-align: left; }
+                imu-mixer-panel .imu-status {
+                    display: flex;
+                    justify-content: space-between;
+                    flex-wrap: wrap;
+                    column-gap: 8px;
+                }
+                imu-mixer-panel .imu-status strong:empty { display: none; }
             </style>
             <div class="mui-panel mui--text-title">IMU Mixer</div>
             <div class="mui-panel">

@@ -10,6 +10,7 @@ extern device_t IMU_device;
 struct ImuStatus
 {
     bool error;
+    ImuSensor detectedSensor; // Remains known before the first sample and during outages.
     ImuReading reading;
     uint32_t calibrationId;
     enum class Calibration { Idle, Sampling, Ready, Motion } calibration;

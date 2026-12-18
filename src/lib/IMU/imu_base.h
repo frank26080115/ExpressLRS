@@ -85,7 +85,8 @@ class ImuI2CBase : public ImuBase
 public:
     // Probe before constructing a driver. Only the IMU worker owns the result.
     static std::unique_ptr<ImuI2CBase> create();
-    explicit ImuI2CBase(uint8_t address) : m_address(address) {}
+    ImuI2CBase(uint8_t address, ImuSensor sensor) : m_sensor(sensor), m_address(address) {}
+    ImuSensor sensor() const { return m_sensor; }
 
     ImuProperties properties() const override = 0;
     virtual bool initialize() = 0;
@@ -93,6 +94,7 @@ public:
     void sleep() const override;
 
 protected:
+    const ImuSensor m_sensor;
     uint8_t address() const { return m_address; }
     bool readRegister(uint8_t reg, uint8_t *data, size_t size) const;
     bool writeRegister(uint8_t reg, uint8_t value) const;

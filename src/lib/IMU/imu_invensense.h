@@ -23,19 +23,16 @@ protected:
 class MPU6xxx final : public InvenSense
 {
 public:
-    MPU6xxx(uint8_t address, ImuSensor sensor) : InvenSense(address), m_sensor(sensor) {}
+    using InvenSense::InvenSense;
 
     bool initialize() override;
     PollResult poll(imu_raw_data_t &sample) override;
-
-private:
-    const ImuSensor m_sensor;
 };
 
 class ICM20948 final : public InvenSense
 {
 public:
-    using InvenSense::InvenSense;
+    explicit ICM20948(uint8_t address) : InvenSense(address, ImuSensor::ICM20948) {}
     bool initialize() override;
     PollResult poll(imu_raw_data_t &sample) override;
 };
@@ -43,7 +40,7 @@ public:
 class ICM426xx final : public InvenSense
 {
 public:
-    using InvenSense::InvenSense;
+    explicit ICM426xx(uint8_t address) : InvenSense(address, ImuSensor::ICM42688P) {}
     bool initialize() override;
     PollResult poll(imu_raw_data_t &sample) override;
 };

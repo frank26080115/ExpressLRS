@@ -1371,7 +1371,7 @@ RxConfig::SetDefaults(bool commit)
 
 #if defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
     m_config.imu_mixer.correction_gain = 100;
-    m_config.imu_mixer.steering_intention_rate = 1000;
+    m_config.imu_mixer.steering_intention_rate = 100;
     m_config.imu_mixer.movement_intention_start = 5;
     m_config.imu_mixer.movement_intention_max = 500;
     m_config.imu_mixer.calibration_quaternion[0] = 1.0f;

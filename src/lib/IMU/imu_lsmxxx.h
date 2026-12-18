@@ -19,7 +19,7 @@ private:
 class LSM6DSV16X final : public ImuI2CBase
 {
 public:
-    using ImuI2CBase::ImuI2CBase;
+    explicit LSM6DSV16X(uint8_t address) : ImuI2CBase(address, ImuSensor::LSM6DSV16X) {}
 
     // +/-4 g, +/-500 deg/s, on-chip fusion
     static constexpr ImuProperties rangeProperties() { return {9.80665f * 0.000122f, 0.0175f, true}; }
@@ -37,7 +37,7 @@ private:
 class LSM6DSO final : public ImuI2CBase
 {
 public:
-    LSM6DSO(uint8_t address, ImuSensor sensor) : ImuI2CBase(address), m_sensor(sensor) {}
+    using ImuI2CBase::ImuI2CBase;
 
     // +/-4 g, +/-500 deg/s, software fusion
     static constexpr ImuProperties rangeProperties() { return {9.80665f * 0.000122f, 0.0175f, false}; }
@@ -46,15 +46,12 @@ public:
     ImuProperties properties() const override { return rangeProperties(); }
     bool initialize() override;
     PollResult poll(imu_raw_data_t &sample) override;
-
-private:
-    const ImuSensor m_sensor;
 };
 
 class LSM9DS1 final : public ImuI2CBase
 {
 public:
-    using ImuI2CBase::ImuI2CBase;
+    explicit LSM9DS1(uint8_t address) : ImuI2CBase(address, ImuSensor::LSM9DS1) {}
 
     // +/-4 g, +/-500 deg/s, software fusion
     static constexpr ImuProperties rangeProperties() { return {9.80665f * 0.000122f, 0.0175f, false}; }

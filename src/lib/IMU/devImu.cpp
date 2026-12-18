@@ -33,7 +33,7 @@ static ImuQuaternion mounting = {1, 0, 0, 0};
 static imu_mixer_t mixerSettings;
 static ImuCorrection correctionTerms;
 static ImuProperties sensorProperties;
-static bool detectedOnce;
+static ImuSensor detectedSensor = ImuSensor::Undetected;
 static uint32_t firstDetectionUs;
 
 // -----------------------------------------------------------------------------
@@ -130,7 +130,7 @@ static void imu_thread()
                     portENTER_CRITICAL(&statusLock);
                     sensorProperties = properties;
                     firstDetectionUs = now;
-                    detectedOnce = true;
+                    detectedSensor = installed->sensor();
                     portEXIT_CRITICAL(&statusLock);
                 }
             }
@@ -230,7 +230,7 @@ static void imu_process_samples()
     if (!reading.raw.hasSensor() && !status.error)
     {
         portENTER_CRITICAL(&statusLock);
-        status.error = detectedOnce && uint32_t(micros() - firstDetectionUs) >= IMU_STATUS_TIMEOUT_US;
+        status.error = detectedSensor != ImuSensor::Undetected && uint32_t(micros() - firstDetectionUs) >= IMU_STATUS_TIMEOUT_US;
         portEXIT_CRITICAL(&statusLock);
         if (status.error)
             publish(status, {});
@@ -302,6 +302,7 @@ bool imu_getStatus(ImuStatus &status, bool startCalibration)
 {
     portENTER_CRITICAL(&statusLock);
     status = published;
+    status.detectedSensor = detectedSensor;
     if (status.reading.raw.hasSensor() && uint32_t(micros() - status.reading.raw.timestamp) >= IMU_STATUS_TIMEOUT_US)
     {
         status.reading = {};

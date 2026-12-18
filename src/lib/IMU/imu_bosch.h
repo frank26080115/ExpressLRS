@@ -5,7 +5,7 @@
 class BMI160 final : public ImuI2CBase
 {
 public:
-    using ImuI2CBase::ImuI2CBase;
+    explicit BMI160(uint8_t address) : ImuI2CBase(address, ImuSensor::BMI160) {}
 
     // GYR_RANGE 0x02 (+/-500 deg/s) gives 4 times the +/-2000 deg/s sensitivity: 16.4 * 4 = 65.6 LSB/(deg/s).
     static constexpr ImuProperties rangeProperties() { return {9.80665f / 16384.0f, 1.0f / 65.6f, false}; }
@@ -18,7 +18,7 @@ public:
 class BMI270 final : public ImuI2CBase
 {
 public:
-    using ImuI2CBase::ImuI2CBase;
+    explicit BMI270(uint8_t address) : ImuI2CBase(address, ImuSensor::BMI270) {}
 
     // +/-2 g and +/-500 deg/s across the signed 16-bit range.
     static constexpr ImuProperties rangeProperties() { return {9.80665f / 16384.0f, 500.0f / 32768.0f, false}; }
@@ -37,7 +37,7 @@ private:
 class BMI3xx final : public ImuI2CBase
 {
 public:
-    BMI3xx(uint8_t address, ImuSensor sensor) : ImuI2CBase(address), m_sensor(sensor) {}
+    using ImuI2CBase::ImuI2CBase;
 
     // +/-2 g and +/-500 deg/s across the signed 16-bit range.
     static constexpr ImuProperties rangeProperties() { return {9.80665f / 16384.0f, 500.0f / 32768.0f, false}; }
@@ -51,14 +51,13 @@ private:
     bool writeWord(uint8_t reg, uint16_t value) const;
     bool readWord(uint8_t reg, uint16_t &value) const;
 
-    const ImuSensor m_sensor;
     uint8_t ready = 0;
 };
 
 class BNO055 final : public ImuI2CBase
 {
 public:
-    using ImuI2CBase::ImuI2CBase;
+    explicit BNO055(uint8_t address) : ImuI2CBase(address, ImuSensor::BNO055) {}
 
     // IMU mode, 100 LSB per m/s^2 and 16 LSB per deg/s.
     static constexpr ImuProperties rangeProperties() { return {0.01f, 1.0f / 16.0f, true}; }
@@ -86,7 +85,7 @@ private:
 class BNO08x final : public ImuI2CBase
 {
 public:
-    BNO08x(uint8_t address, ImuSensor sensor) : ImuI2CBase(address), m_sensor(sensor) {}
+    using ImuI2CBase::ImuI2CBase;
 
     // SH-2 acceleration is Q8 m/s^2 and calibrated angular velocity is Q9 rad/s.
     static constexpr ImuProperties rangeProperties() { return {1.0f / 256.0f, 57.29577951f / 512.0f, true}; }
@@ -98,7 +97,6 @@ public:
     PollResult poll(imu_raw_data_t &sample) override;
 
 private:
-    const ImuSensor m_sensor;
     BNO08xReports reports;
     uint32_t nextPollUs = 0;
     uint8_t controlSequence = 1; // Product ID request used sequence zero.
