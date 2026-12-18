@@ -20,6 +20,7 @@
 
 // 10% of the standard CRSF stick travel from center, rounded to 82 counts.
 static constexpr int32_t STEERING_10_PERCENT = (CRSF_CHANNEL_VALUE_MAX - CRSF_CHANNEL_VALUE_MIN + 10) / 20;
+static constexpr float STEERING_RATE_LIMIT_DPS = 500.0f;
 static constexpr float FULL_GAIN = 1000.0f;
 
 #if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
@@ -129,9 +130,11 @@ int32_t ImuCorrection::calculate(int32_t throttle, int32_t steering) const
     if (!gain || movement <= start)
         return 0;
 
-    // Both sides of the error are in stick counts. Apply the gain and ramp
-    // before rounding so fractional stick corrections keep their precision.
-    float correction = (steering - measuredSteering) * (gain / FULL_GAIN);
+    // Resolve false steering error at gyro saturation by capping only the
+    // intended rate in the error calculation. The movement ramp and original
+    // channel retain full stick travel, including when correction is bypassed.
+    const float intended = fmaxf(-maxIntendedSteering, fminf(steering, maxIntendedSteering));
+    float correction = (intended - measuredSteering) * (gain / FULL_GAIN);
     // Equal or reversed thresholds give a step immediately above the deadzone.
     if (movement < maximum)
         correction *= float(movement - start) / (maximum - start);
@@ -155,7 +158,8 @@ ImuCorrection ImuCorrection::prepare(const imu_mixer_t &mixer, float yawRateDps)
     if (!isfinite(measured))
         return {};
 
-    return {measured, mixer.correction_gain,
+    const float maxIntended = STEERING_RATE_LIMIT_DPS * STEERING_10_PERCENT / fabsf(rateAt10);
+    return {measured, maxIntended, mixer.correction_gain,
             mixer.movement_intention_start, mixer.movement_intention_max};
 }
 

@@ -4,6 +4,12 @@
 #include "imu_types.h"
 #include "crsf_protocol.h"
 
+// Unaligned reads from sensor registers and packets.
+uint32_t imu_readU32LE(const uint8_t *bytes);
+uint16_t imu_readU16LE(const uint8_t *bytes);
+int16_t imu_readI16LE(const uint8_t *bytes);
+int16_t imu_readI16BE(const uint8_t *bytes);
+
 // The mounting rotation maps sensor axes to robot axes.
 ImuQuaternion imu_mounting(const imu_mixer_t &mixer);
 

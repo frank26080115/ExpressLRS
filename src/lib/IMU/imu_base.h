@@ -12,7 +12,7 @@ struct ImuQuaternion
 };
 
 // Identify the part independently of the driver class shared by related models.
-// 7-bit I2C addresses followed by ID register = expected value.
+// 7-bit I2C addresses followed by the register or protocol used for identification.
 // Each signature distinguishes the listed candidates at that address. Other
 // parts can share an ID, so a match alone does not guarantee the exact model.
 enum class ImuSensor : uint8_t
@@ -22,18 +22,19 @@ enum class ImuSensor : uint8_t
     BMI160,         // 0x68 or 0x69    CHIP_ID  0x00 = 0xD1
     LSM6DSV16X,     // 0x6A or 0x6B    WHO_AM_I 0x0F = 0x70 (also LSM6DSV and LSM6DSV32X)
     MPU6500,        // 0x68 or 0x69    WHO_AM_I 0x75 = 0x70
-
-    // TODO
-    // BNO055,      // 0x28 or 0x29    CHIP_ID  0x00 = 0xA0 (page 0)
-    // BMI330,      // 0x68 or 0x69    CHIP_ID  0x00 = 0x48 (low byte)
-    // BMI323,      // 0x68 or 0x69    CHIP_ID  0x00 = 0x43 (low byte)
-    // LSM6DSO,     // 0x6A or 0x6B    WHO_AM_I 0x0F = 0x6C (also LSM6DSOX)
-    // LSM9DS1,     // 0x6A or 0x6B    WHO_AM_I 0x0F = 0x68 (accel/gyro, also LSM6DS0)
-    //              // 0x1C or 0x1E    WHO_AM_I 0x0F = 0x3D (check magnetometer too)
-    // ISM330DHCX,  // 0x6A or 0x6B    WHO_AM_I 0x0F = 0x6B (also LSM6DSRX)
-    // ICM20948,    // 0x68 or 0x69    WHO_AM_I 0x00 = 0xEA (bank 0)
-    // ICM20689,    // 0x68 or 0x69    WHO_AM_I 0x75 = 0x98
-    // ICM42688P,   // 0x68 or 0x69    WHO_AM_I 0x75 = 0x47 (bank 0)
+    ICM20948,       // 0x68 or 0x69    WHO_AM_I 0x00 = 0xEA (bank 0)
+    ICM20689,       // 0x68 or 0x69    WHO_AM_I 0x75 = 0x98
+    ICM42688P,      // 0x68 or 0x69    WHO_AM_I 0x75 = 0x47 (bank 0)
+    LSM6DSO,        // 0x6A or 0x6B    WHO_AM_I 0x0F = 0x6C (also LSM6DSOX)
+    LSM9DS1,        // 0x6A or 0x6B    WHO_AM_I 0x0F = 0x68 (accel/gyro, also LSM6DS0)
+                    // 0x1C or 0x1E    WHO_AM_I 0x0F = 0x3D (magnetometer)
+    BNO055,         // 0x28 or 0x29    CHIP_ID  0x00 = 0xA0 (page 0)
+    BMI330,         // 0x68 or 0x69    CHIP_ID  0x00 = 0x48 (after two I2C dummy bytes)
+    BMI323,         // 0x68 or 0x69    CHIP_ID  0x00 = 0x43 (after two I2C dummy bytes)
+    ISM330DHCX,     // 0x6A or 0x6B    WHO_AM_I 0x0F = 0x6B (also LSM6DSRX)
+    BNO085,         // 0x4A or 0x4B    SH-2 Product ID, application firmware part 10004148
+    BNO086,         // 0x4A or 0x4B    SH-2 Product ID, application firmware part 10004563
+    BMI270,         // 0x68 or 0x69    CHIP_ID  0x00 = 0x24
 };
 
 struct ImuProperties
@@ -46,7 +47,7 @@ struct ImuProperties
 struct imu_raw_data_t
 {
     ImuSensor sensor;
-    bool hasGyroBias;
+    bool hasGyroBias; // Hardware supplies the bias or has already removed it.
     uint32_t timestamp; // microseconds at acquisition
     int16_t accel[3];
     int16_t gyro[3];
@@ -90,8 +91,10 @@ public:
     void sleep() const override;
 
 protected:
+    uint8_t address() const { return m_address; }
     bool readRegister(uint8_t reg, uint8_t *data, size_t size) const;
     bool writeRegister(uint8_t reg, uint8_t value) const;
+    bool writeRegister(uint8_t reg, const uint8_t *data, size_t size) const;
 
 private:
     struct IdRegisters;

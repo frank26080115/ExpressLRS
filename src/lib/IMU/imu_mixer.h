@@ -6,6 +6,7 @@
 struct ImuCorrection
 {
     float measuredSteering;
+    float maxIntendedSteering; // Gyro rate limit converted to stick counts.
     int16_t gain;
     uint16_t start;
     uint16_t maximum;

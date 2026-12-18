@@ -178,4 +178,24 @@ static float yawRadians(const ImuQuaternion &q)
     return atan2f(2*(q.w*q.z + q.x*q.y), 1 - 2*(q.y*q.y + q.z*q.z));
 }
 
+uint32_t imu_readU32LE(const uint8_t *bytes)
+{
+    return imu_readU16LE(bytes) | (uint32_t(imu_readU16LE(bytes + 2)) << 16);
+}
+
+uint16_t imu_readU16LE(const uint8_t *bytes)
+{
+    return bytes[0] | (uint16_t(bytes[1]) << 8);
+}
+
+int16_t imu_readI16LE(const uint8_t *bytes)
+{
+    return static_cast<int16_t>(imu_readU16LE(bytes));
+}
+
+int16_t imu_readI16BE(const uint8_t *bytes)
+{
+    return static_cast<int16_t>((uint16_t(bytes[0]) << 8) | bytes[1]);
+}
+
 #endif
