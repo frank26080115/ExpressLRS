@@ -8,7 +8,7 @@ class LSM6DSV16XFifo
 {
 public:
     static constexpr size_t WORD_SIZE = 7;
-    bool add(const uint8_t *word, imu_raw_data_t &sample);
+    bool append(const uint8_t *word, imu_raw_data_t &sample);
 
 private:
     imu_raw_data_t pending = {};
@@ -19,7 +19,12 @@ private:
 class LSM6DSV16X final : public ImuI2CBase
 {
 public:
-    bool canPerformAHRS() const override { return true; }
+    using ImuI2CBase::ImuI2CBase;
+
+    // +/-4 g, +/-2000 deg/s, on-chip fusion
+    static constexpr ImuProperties rangeProperties() { return {9.80665f * 0.000122f, 0.070f, true}; }
+
+    ImuProperties properties() const override { return rangeProperties(); }
     bool initialize() override;
     PollResult poll(imu_raw_data_t &sample) override;
 

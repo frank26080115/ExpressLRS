@@ -6,10 +6,8 @@
 
 #if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
 
-#include "imu_bmi160.h"
-#include "imu_lsm6dsv16x.h"
+#include "imu_base.h"
 #include "imu_mixer.h"
-#include "imu_mpu6050.h"
 #include "config.h"
 #include "CRSFRouter.h"
 #include "crsf_protocol.h"
@@ -31,12 +29,6 @@ static constexpr uint32_t STATUS_TIMEOUT_US = 500000;
 
 extern bool i2c_enabled;
 
-// Only the worker selects and accesses the driver.
-static UndetectedImu undetected;
-static MPU6050 mpu6050;
-static BMI160 bmi160;
-static LSM6DSV16X lsm6dsv16x;
-static ImuBase *imu = &undetected;
 static TaskHandle_t imuTask;
 static QueueHandle_t samples;
 
@@ -47,6 +39,7 @@ static uint32_t requestedCalibration;
 static ImuQuaternion mounting = {1, 0, 0, 0};
 static imu_mixer_t mixerSettings;
 static ImuCorrection correctionTerms;
+static ImuProperties sensorProperties;
 static bool detectedOnce;
 static uint32_t firstDetectionUs;
 
@@ -119,6 +112,9 @@ static int timeout()
 
 static void imu_thread()
 {
+    UndetectedImu undetected;
+    std::unique_ptr<ImuI2CBase> installed;
+    ImuBase *imu = &undetected;
     uint32_t lastSampleUs = 0;
     while (true)
     {
@@ -128,29 +124,26 @@ static void imu_thread()
         }
         if (imu == &undetected)
         {
-            // Prefer the on-chip fusion engine when both kinds are wired.
-            if (lsm6dsv16x.initialize())
+            if (!installed)
             {
-                imu = &lsm6dsv16x;
-            }
-            else if (bmi160.initialize())
-            {
-                imu = &bmi160;
-            }
-            else if (mpu6050.initialize())
-            {
-                imu = &mpu6050;
-            }
-            lastSampleUs = micros();
-            if (imu != &undetected)
-            {
-                portENTER_CRITICAL(&statusLock);
-                if (!detectedOnce)
+                installed = ImuI2CBase::create();
+                if (installed)
                 {
+                    const ImuProperties properties = installed->properties();
+                    const uint32_t now = micros();
+                    portENTER_CRITICAL(&statusLock);
+                    sensorProperties = properties;
+                    firstDetectionUs = now;
                     detectedOnce = true;
-                    firstDetectionUs = lastSampleUs;
+                    portEXIT_CRITICAL(&statusLock);
                 }
-                portEXIT_CRITICAL(&statusLock);
+            }
+            // The IMU is fixed for this boot. Retry initialization at its
+            // original address after an error, without rescanning the bus.
+            if (installed && installed->initialize())
+            {
+                imu = installed.get();
+                lastSampleUs = micros();
             }
         }
         else
@@ -159,9 +152,6 @@ static void imu_thread()
             const auto result = imu->poll(sample);
             if (result == ImuBase::PollResult::Sample)
             {
-                // Queue the capability with the measurement. The worker may
-                // have switched drivers by the time the main loop consumes it.
-                sample.hasInternalAHRS = imu->canPerformAHRS();
                 lastSampleUs = sample.timestamp;
                 // Drop the new sample if the FIFO is full.
                 xQueueSend(samples, &sample, 0);
@@ -189,10 +179,12 @@ static void imu_process_samples()
         const uint32_t request = requestedCalibration;
         const ImuQuaternion mount = mounting;
         const imu_mixer_t mixer = mixerSettings;
+        if (!reading.raw.hasSensor())
+            reading.properties = sensorProperties;
         portEXIT_CRITICAL(&statusLock);
 
         uint32_t elapsedUs = sample.timestamp - reading.raw.timestamp;
-        if (sample.sensor != reading.raw.sensor || elapsedUs > SAMPLE_TIMEOUT_US)
+        if (!reading.raw.hasSensor() || elapsedUs > SAMPLE_TIMEOUT_US)
         {
             // Reset the time base and tilt after detection or an acquisition gap.
             elapsedUs = 0;
@@ -204,9 +196,9 @@ static void imu_process_samples()
         reading.raw = sample;
         for (unsigned axis = 0; axis < 3; ++axis)
         {
-            reading.accel_mps2[axis] = sample.accel[axis] * sample.accel_mps2_per_lsb;
+            reading.accel_mps2[axis] = sample.accel[axis] * reading.properties.accel_mps2_per_lsb;
             // Use the chip's live bias instead of stacking a manual zero on it.
-            reading.gyro_dps[axis] = sample.gyroDps(axis) - (sample.hasGyroBias ? 0.0f : bias[axis]);
+            reading.gyro_dps[axis] = sample.gyroDps(axis, reading.properties) - (sample.hasGyroBias ? 0.0f : bias[axis]);
         }
         imu_update_attitude(reading, mount, elapsedUs);
         if (!sample.hasGyroBias)
@@ -234,7 +226,7 @@ static void imu_process_samples()
     }
     // Correction expires independently at SAMPLE_TIMEOUT_US. Keep the last
     // orientation for the preview and telemetry until their shared timeout.
-    if (!reading.raw.sensor && !status.error)
+    if (!reading.raw.hasSensor() && !status.error)
     {
         portENTER_CRITICAL(&statusLock);
         status.error = detectedOnce && uint32_t(micros() - firstDetectionUs) >= STATUS_TIMEOUT_US;
@@ -242,7 +234,7 @@ static void imu_process_samples()
         if (status.error)
             publish(status, {});
     }
-    if (reading.raw.sensor && uint32_t(micros() - reading.raw.timestamp) >= STATUS_TIMEOUT_US)
+    if (reading.raw.hasSensor() && uint32_t(micros() - reading.raw.timestamp) >= STATUS_TIMEOUT_US)
     {
         reading = {};
         status.error = true;
@@ -308,14 +300,14 @@ bool imu_getStatus(ImuStatus &status, bool startCalibration)
 {
     portENTER_CRITICAL(&statusLock);
     status = published;
-    if (status.reading.raw.sensor && uint32_t(micros() - status.reading.raw.timestamp) >= STATUS_TIMEOUT_US)
+    if (status.reading.raw.hasSensor() && uint32_t(micros() - status.reading.raw.timestamp) >= STATUS_TIMEOUT_US)
     {
         status.reading = {};
         status.error = true;
     }
     const bool busy = requestedCalibration != status.calibrationId ||
                       status.calibration == ImuStatus::Calibration::Sampling;
-    const bool accepted = startCalibration && status.reading.raw.sensor && !busy;
+    const bool accepted = startCalibration && status.reading.raw.hasSensor() && !busy;
     if (accepted)
         ++requestedCalibration;
     if (requestedCalibration != status.calibrationId)
@@ -341,7 +333,7 @@ bool imu_getCorrectionTerms(ImuCorrection &terms)
 {
     portENTER_CRITICAL(&statusLock);
     const uint32_t timestamp = published.reading.raw.timestamp;
-    const bool detected = published.reading.raw.sensor != nullptr;
+    const bool detected = published.reading.raw.hasSensor();
     terms = correctionTerms;
     portEXIT_CRITICAL(&statusLock);
     return detected && micros() - timestamp <= SAMPLE_TIMEOUT_US;

@@ -26,7 +26,7 @@ void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32
     constexpr float degToRad = 0.01745329252f;
     const float *a = reading.accel_mps2;
     const float *g = reading.gyro_dps;
-    if (reading.raw.hasInternalAHRS)
+    if (reading.properties.hasInternalAHRS)
     {
         reading.quaternion = reading.raw.attitude;
     }
@@ -54,7 +54,7 @@ void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32
 
 crsf_sensor_attitude_t imu_crsf_attitude(const ImuReading &reading, const ImuQuaternion &mount, bool error)
 {
-    if (error || !reading.raw.sensor)
+    if (error || !reading.raw.hasSensor())
     {
         // Outside the physical angle range, for EdgeTX logical switches.
         const int16_t fault = htobe16(error ? INT16_MIN : INT16_MAX);
@@ -82,7 +82,7 @@ ImuStillSamples::Result ImuStillSamples::add(const ImuReading &reading)
     for (unsigned i = 0; i < 3; ++i)
     {
         const float a = reading.accel_mps2[i];
-        const float g = reading.raw.gyroDps(i);
+        const float g = reading.raw.gyroDps(i, reading.properties);
         if (count && (fabsf(a - accelSum[i] / count) > 0.6f || fabsf(g - gyroSum[i] / count) > 1.5f))
             return Result::Motion;
         accel2 += a*a;

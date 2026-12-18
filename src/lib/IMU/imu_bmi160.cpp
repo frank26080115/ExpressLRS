@@ -13,7 +13,6 @@
 
 namespace
 {
-constexpr uint8_t CHIP_ID = 0x00;
 constexpr uint8_t PMU_STATUS = 0x03;
 constexpr uint8_t GYR_X_LSB = 0x0C;
 constexpr uint8_t REG_STATUS = 0x1B;
@@ -39,7 +38,7 @@ int16_t readAxisLE(const uint8_t *bytes);
 
 bool BMI160::initialize()
 {
-    if (!detect(CHIP_ID, 0xD1) || !writeRegister(CMD, ACC_NORMAL))
+    if (!writeRegister(CMD, ACC_NORMAL))
     {
         return false;
     }
@@ -81,9 +80,7 @@ ImuBase::PollResult BMI160::poll(imu_raw_data_t &sample)
     }
 
     sample.timestamp = micros();
-    sample.sensor = "BMI160";
-    sample.accel_mps2_per_lsb = 9.80665f / 16384.0f;
-    sample.gyro_dps_per_lsb = 1.0f / 131.2f;
+    sample.sensor = ImuSensor::BMI160;
     for (unsigned axis = 0; axis < 3; ++axis)
     {
         sample.gyro[axis] = readAxisLE(&data[axis * 2]);

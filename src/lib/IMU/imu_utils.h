@@ -10,6 +10,7 @@ ImuQuaternion imu_mounting(const imu_mixer_t &mixer);
 struct ImuReading
 {
     imu_raw_data_t raw;
+    ImuProperties properties;
     float accel_mps2[3];
     float gyro_dps[3]; // After runtime bias subtraction
     ImuQuaternion quaternion; // Sensor to world

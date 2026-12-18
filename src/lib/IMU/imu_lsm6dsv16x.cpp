@@ -27,7 +27,6 @@ constexpr uint8_t TAG_BIAS = 0x16;
 constexpr uint8_t FUNC_CFG_ACCESS = 0x01;
 constexpr uint8_t FIFO_CTRL3 = 0x09;
 constexpr uint8_t FIFO_CTRL4 = 0x0A;
-constexpr uint8_t WHO_AM_I = 0x0F;
 constexpr uint8_t CTRL1 = 0x10;
 constexpr uint8_t CTRL2 = 0x11;
 constexpr uint8_t CTRL3 = 0x12;
@@ -65,7 +64,7 @@ uint16_t readLE(const uint8_t *bytes);
 
 bool LSM6DSV16X::initialize()
 {
-    if (!detect(WHO_AM_I, 0x70, 0x6A) || !writeRegister(FUNC_CFG_ACCESS, 0x04))
+    if (!writeRegister(FUNC_CFG_ACCESS, 0x04))
         return false;
 
     // SW_POR resets the embedded functions as well as the main registers.
@@ -118,7 +117,7 @@ ImuBase::PollResult LSM6DSV16X::poll(imu_raw_data_t &sample)
         return PollResult::Error;
     bool ready = false;
     for (size_t i = 0; i < size; i += LSM6DSV16XFifo::WORD_SIZE)
-        ready |= fifo.add(data + i, sample);
+        ready |= fifo.append(data + i, sample);
     if (!ready)
         return PollResult::Waiting;
     sample.timestamp = micros();
@@ -131,7 +130,7 @@ ImuBase::PollResult LSM6DSV16X::poll(imu_raw_data_t &sample)
 // Feature Logic
 // -----------------------------------------------------------------------------
 
-bool LSM6DSV16XFifo::add(const uint8_t *word, imu_raw_data_t &sample)
+bool LSM6DSV16XFifo::append(const uint8_t *word, imu_raw_data_t &sample)
 {
     const uint8_t counter = (word[0] >> 1) & 3;
     if (slot != counter)
@@ -174,9 +173,7 @@ bool LSM6DSV16XFifo::add(const uint8_t *word, imu_raw_data_t &sample)
 
     received = 0;
     sample = pending;
-    sample.sensor = "LSM6DSV16X";
-    sample.accel_mps2_per_lsb = 9.80665f * 0.000122f; // +/-4 g
-    sample.gyro_dps_per_lsb = 0.070f;               // +/-2000 dps
+    sample.sensor = ImuSensor::LSM6DSV16X;
     sample.hasGyroBias = true;
     return true;
 }

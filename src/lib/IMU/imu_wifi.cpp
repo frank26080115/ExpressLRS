@@ -28,6 +28,7 @@ void imu_setupServer(AsyncWebServer *srv)
 
 static void handleImu(AsyncWebServerRequest *request)
 {
+    // GET /imu accepts cmd=data for status only or cmd=calibrate to start mounting calibration and return status.
     const String cmd = request->arg("cmd");
     if (cmd != "data" && cmd != "calibrate")
     {
@@ -36,9 +37,10 @@ static void handleImu(AsyncWebServerRequest *request)
     }
 
     ImuStatus status;
+    // Passing startCalibration=true also queues calibration on the IMU worker if the sensor is available and idle.
     if (!imu_getStatus(status, cmd == "calibrate"))
     {
-        request->send(409, "text/plain", status.reading.raw.sensor ? "Calibration already running" : "No IMU detected");
+        request->send(409, "text/plain", status.reading.raw.hasSensor() ? "Calibration already running" : "No IMU detected");
         return;
     }
 
@@ -48,7 +50,7 @@ static void handleImu(AsyncWebServerRequest *request)
     const ImuReading &sample = status.reading;
     if (status.error)
         obj["error"] = true;
-    if (sample.raw.sensor)
+    if (sample.raw.hasSensor())
     {
         writeQuaternion(obj["quaternion"].to<JsonArray>(), sample.quaternion);
         obj["calibration_id"] = status.calibrationId;
