@@ -17,13 +17,6 @@
 #include <freertos/task.h>
 
 // -----------------------------------------------------------------------------
-// Configuration
-// -----------------------------------------------------------------------------
-
-static constexpr uint32_t SAMPLE_TIMEOUT_US = 100000;
-static constexpr uint32_t STATUS_TIMEOUT_US = 500000;
-
-// -----------------------------------------------------------------------------
 // Globals
 // -----------------------------------------------------------------------------
 
@@ -122,7 +115,10 @@ static void imu_thread()
         {
             continue;
         }
-        if (imu == &undetected)
+        // One failed transfer used to stop polling and lose the gyro zero.
+        // Keep polling through errors and empty reads. Only five seconds
+        // without a complete local acquisition warrants reinitialization.
+        if (imu == &undetected || uint32_t(micros() - lastSampleUs) >= IMU_RECOVERY_TIMEOUT_US)
         {
             if (!installed)
             {
@@ -145,6 +141,10 @@ static void imu_thread()
                 imu = installed.get();
                 lastSampleUs = micros();
             }
+            else
+            {
+                imu = &undetected; // Back off for one second only after a failed probe or initialization.
+            }
         }
         else
         {
@@ -156,11 +156,6 @@ static void imu_thread()
                 // Drop the new sample if the FIFO is full.
                 xQueueSend(samples, &sample, 0);
             }
-            else if (result == ImuBase::PollResult::Error || micros() - lastSampleUs >= SAMPLE_TIMEOUT_US)
-            {
-                // A reset sensor may keep acknowledging I2C without producing data.
-                imu = &undetected;
-            }
         }
         imu->sleep();
     }
@@ -171,6 +166,7 @@ static void imu_process_samples()
     static ImuStatus status;
     static ImuStillSamples capture;
     static float bias[3];
+    static ImuSensor biasSensor = ImuSensor::Undetected;
     ImuReading &reading = status.reading;
     imu_raw_data_t sample;
     while (xQueueReceive(samples, &sample, 0) == pdTRUE)
@@ -179,18 +175,23 @@ static void imu_process_samples()
         const uint32_t request = requestedCalibration;
         const ImuQuaternion mount = mounting;
         const imu_mixer_t mixer = mixerSettings;
-        if (!reading.raw.hasSensor())
+        if (reading.raw.sensor != sample.sensor)
             reading.properties = sensorProperties;
         portEXIT_CRITICAL(&statusLock);
 
-        uint32_t elapsedUs = sample.timestamp - reading.raw.timestamp;
-        if (!reading.raw.hasSensor() || elapsedUs > SAMPLE_TIMEOUT_US)
+        // Keep the last sensor ID separately because the UI timeout clears
+        // reading.raw. A gap cancels an unfinished capture but a completed
+        // gyro zero survives reconnecting to the same sensor.
+        if (sample.sensor != biasSensor)
         {
-            // Reset the time base and tilt after detection or an acquisition gap.
-            elapsedUs = 0;
+            biasSensor = sample.sensor;
+            memset(bias, 0, sizeof(bias));
+        }
+        const uint32_t elapsedUs = imu_attitude_interval(reading, sample);
+        if (!elapsedUs)
+        {
             status.calibration = ImuStatus::Calibration::Idle;
             status.calibrationId = request;
-            memset(bias, 0, sizeof(bias));
             updateDrift(reading, 0, bias);
         }
         reading.raw = sample;
@@ -224,17 +225,17 @@ static void imu_process_samples()
         status.error = false;
         publish(status, ImuCorrection::prepare(mixer, reading.yaw_rate_dps));
     }
-    // Correction expires independently at SAMPLE_TIMEOUT_US. Keep the last
+    // Correction expires independently at IMU_SAMPLE_TIMEOUT_US. Keep the last
     // orientation for the preview and telemetry until their shared timeout.
     if (!reading.raw.hasSensor() && !status.error)
     {
         portENTER_CRITICAL(&statusLock);
-        status.error = detectedOnce && uint32_t(micros() - firstDetectionUs) >= STATUS_TIMEOUT_US;
+        status.error = detectedOnce && uint32_t(micros() - firstDetectionUs) >= IMU_STATUS_TIMEOUT_US;
         portEXIT_CRITICAL(&statusLock);
         if (status.error)
             publish(status, {});
     }
-    if (reading.raw.hasSensor() && uint32_t(micros() - reading.raw.timestamp) >= STATUS_TIMEOUT_US)
+    if (reading.raw.hasSensor() && uint32_t(micros() - reading.raw.timestamp) >= IMU_STATUS_TIMEOUT_US)
     {
         reading = {};
         status.error = true;
@@ -273,12 +274,13 @@ static void updateDrift(const ImuReading &reading, uint8_t channel, float bias[3
 {
     static ImuStillSamples capture;
     static bool armed, sampling;
-    if (connectionState != connected || !channel || channel > CRSF_NUM_CHANNELS)
+    const uint32_t value = channel && channel <= CRSF_NUM_CHANNELS ? ChannelData[channel - 1] : CRSF_CHANNEL_VALUE_UNSET;
+    if (connectionState != connected || !connectionHasModelMatch || !teamraceHasModelMatch ||
+        value == CRSF_CHANNEL_VALUE_UNSET)
     {
         armed = sampling = false;
         return;
     }
-    const uint32_t value = ChannelData[channel - 1];
     if (value > 0 && value < CRSF_CHANNEL_VALUE_MID)
         armed = true;
     if (armed && value > CRSF_CHANNEL_VALUE_MID + (CRSF_CHANNEL_VALUE_MAX - CRSF_CHANNEL_VALUE_MID) / 3)
@@ -300,7 +302,7 @@ bool imu_getStatus(ImuStatus &status, bool startCalibration)
 {
     portENTER_CRITICAL(&statusLock);
     status = published;
-    if (status.reading.raw.hasSensor() && uint32_t(micros() - status.reading.raw.timestamp) >= STATUS_TIMEOUT_US)
+    if (status.reading.raw.hasSensor() && uint32_t(micros() - status.reading.raw.timestamp) >= IMU_STATUS_TIMEOUT_US)
     {
         status.reading = {};
         status.error = true;
@@ -336,7 +338,7 @@ bool imu_getCorrectionTerms(ImuCorrection &terms)
     const bool detected = published.reading.raw.hasSensor();
     terms = correctionTerms;
     portEXIT_CRITICAL(&statusLock);
-    return detected && micros() - timestamp <= SAMPLE_TIMEOUT_US;
+    return detected && micros() - timestamp <= IMU_SAMPLE_TIMEOUT_US;
 }
 
 static void publish(const ImuStatus &status, const ImuCorrection &terms)

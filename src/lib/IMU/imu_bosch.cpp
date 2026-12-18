@@ -18,6 +18,8 @@
 
 namespace
 {
+void setBmiSampleTime(imu_raw_data_t &sample, uint32_t ticks);
+
 namespace sh2
 {
 constexpr uint8_t ACCEL = 0x01;
@@ -155,8 +157,8 @@ ImuBase::PollResult BMI160::poll(imu_raw_data_t &sample)
         return PollResult::Waiting;
     }
 
-    // Reading the six little-endian axes in one burst clears both ready bits.
-    uint8_t data[12];
+    // Read the six axes and their latched SENSORTIME in the same burst.
+    uint8_t data[15];
     if (!readRegister(GYR_X_LSB, data, sizeof(data)))
     {
         return PollResult::Error;
@@ -164,6 +166,7 @@ ImuBase::PollResult BMI160::poll(imu_raw_data_t &sample)
 
     sample.timestamp = micros();
     sample.sensor = ImuSensor::BMI160;
+    setBmiSampleTime(sample, imu_readU24LE(data + 12));
     sample.hasGyroBias = false;
     for (unsigned axis = 0; axis < 3; ++axis)
     {
@@ -213,7 +216,7 @@ ImuBase::PollResult BMI270::poll(imu_raw_data_t &sample)
         return PollResult::Waiting;
 
     // The data burst clears both ready flags. Acceleration comes first on BMI270.
-    uint8_t data[12];
+    uint8_t data[15]; // Six axes followed by SENSORTIME at 0x18.
     if (!readRegister(ACC_X_LSB, data, sizeof(data)) ||
         !decodeSample(data, sizeof(data), gyroCas, sample))
         return PollResult::Error;
@@ -243,7 +246,10 @@ ImuBase::PollResult BMI3xx::poll(imu_raw_data_t &sample)
     using namespace bmi3;
     uint16_t status;
     if (!readWord(bmi3::STATUS, status))
+    {
+        ready = 0;
         return PollResult::Error;
+    }
 
     // STATUS clears on read, so the two ready flags can arrive on separate polls.
     ready |= status & MOTION_READY;
@@ -251,7 +257,7 @@ ImuBase::PollResult BMI3xx::poll(imu_raw_data_t &sample)
         return PollResult::Waiting;
     ready = 0;
 
-    uint8_t data[14]; // Two dummy bytes, then six consecutive 16-bit registers.
+    uint8_t data[20]; // Two dummy bytes, six axes, temperature and SENSOR_TIME_0/1.
     if (!readRegister(ACC_DATA_X, data, sizeof(data)) ||
         !decodeSample(m_sensor, data, sizeof(data), sample))
         return PollResult::Error;
@@ -306,6 +312,9 @@ ImuBase::PollResult BNO055::poll(imu_raw_data_t &sample)
 ImuSensor BNO08x::identify(uint8_t address)
 {
     using namespace sh2;
+    // WARNING: this probe writes an SH-2 request before identity is known.
+    // Sharing 0x4A or 0x4B with any other peripheral is dangerous because
+    // it may interpret those bytes as configuration writes on every probe.
     Wire.beginTransmission(address);
     // This address probe blocks the IMU thread. Only send a request if the device ACKs.
     if (Wire.endTransmission() != 0)
@@ -385,10 +394,14 @@ ImuBase::PollResult BNO08x::poll(imu_raw_data_t &sample)
         return PollResult::Waiting;
     Packet packet;
     if (!readPacket(address(), packet))
+    {
+        reports = {}; // Never complete a partial set across a failed transaction.
         return PollResult::Error;
+    }
     if (packet.channel == EXECUTABLE && packet.size && packet.data[0] == 1)
     {
         // Reset complete. The worker will re-enable all reports on this same part.
+        reports = {};
         controlSequence = commandSequence = 0;
         return PollResult::Error;
     }
@@ -438,6 +451,9 @@ bool BNO08xReports::append(const uint8_t *data, size_t size, ImuSensor sensor, u
         size_t length = 0;
         switch (id)
         {
+        // SH-2 timestamps describe fusion time. The chip already integrated
+        // the gyro, so skip these records. Resolve the stale-batch ambiguity
+        // by timing I2C health locally when the complete set arrives.
         case BASE_TIMESTAMP:
         case TIMESTAMP_REBASE:     length = 5; break;
         case ACCEL:
@@ -513,11 +529,24 @@ bool BNO055::decodeSample(const uint8_t *data, size_t size, imu_raw_data_t &samp
     return true;
 }
 
+namespace
+{
+void setBmiSampleTime(imu_raw_data_t &sample, uint32_t ticks)
+{
+    // At the configured 200 Hz, bit 7 of the 25.6 kHz sensor clock toggles
+    // once per sample. Drop the intra-sample read phase. The low 16 sample
+    // bits wrap identically for the 24-bit and 32-bit Bosch counters.
+    sample.sensorTime = uint16_t(ticks >> 7);
+    sample.sensorTickUs = 5000;
+}
+}
+
 bool BMI270::decodeSample(const uint8_t *data, size_t size, uint8_t gyroCas, imu_raw_data_t &sample)
 {
-    if (size != 12)
+    if (size != 15)
         return false;
     sample.sensor = ImuSensor::BMI270;
+    setBmiSampleTime(sample, imu_readU24LE(data + 12));
     sample.hasGyroBias = false;
     for (unsigned axis = 0; axis < 3; ++axis)
     {
@@ -535,9 +564,10 @@ bool BMI270::decodeSample(const uint8_t *data, size_t size, uint8_t gyroCas, imu
 
 bool BMI3xx::decodeSample(ImuSensor sensor, const uint8_t *data, size_t size, imu_raw_data_t &sample)
 {
-    if (size != 14 || (sensor != ImuSensor::BMI323 && sensor != ImuSensor::BMI330))
+    if (size != 20 || (sensor != ImuSensor::BMI323 && sensor != ImuSensor::BMI330))
         return false;
     sample.sensor = sensor;
+    setBmiSampleTime(sample, imu_readU32LE(data + 16));
     sample.hasGyroBias = false;
     for (unsigned axis = 0; axis < 3; ++axis)
     {

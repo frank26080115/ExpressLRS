@@ -21,6 +21,26 @@ static int16_t encodeAngle(float radians);
 // Main Flow
 // -----------------------------------------------------------------------------
 
+uint32_t imu_attitude_interval(const ImuReading &previous, const imu_raw_data_t &sample)
+{
+    const imu_raw_data_t &last = previous.raw;
+    const uint32_t localUs = sample.timestamp - last.timestamp;
+    if (!last.hasSensor() || last.sensor != sample.sensor || localUs > IMU_SAMPLE_TIMEOUT_US)
+        return 0; // Re-level after a local acquisition gap, regardless of sensor time.
+
+    // I2C scheduling jitter used to change the time integrated by Mahony.
+    // Resolve it with the sensor's sample interval when available. A repeated
+    // or reset counter falls back to local time and never changes link health.
+    if (!previous.properties.hasInternalAHRS && sample.sensorTickUs && sample.sensorTickUs == last.sensorTickUs)
+    {
+        const uint16_t ticks = uint16_t(sample.sensorTime - last.sensorTime);
+        const uint32_t sensorUs = uint32_t(ticks) * sample.sensorTickUs;
+        if (sensorUs && sensorUs <= IMU_SAMPLE_TIMEOUT_US)
+            return sensorUs;
+    }
+    return localUs;
+}
+
 void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32_t elapsedUs)
 {
     constexpr float degToRad = 0.01745329252f;
@@ -181,6 +201,11 @@ static float yawRadians(const ImuQuaternion &q)
 uint32_t imu_readU32LE(const uint8_t *bytes)
 {
     return imu_readU16LE(bytes) | (uint32_t(imu_readU16LE(bytes + 2)) << 16);
+}
+
+uint32_t imu_readU24LE(const uint8_t *bytes)
+{
+    return imu_readU16LE(bytes) | (uint32_t(bytes[2]) << 16);
 }
 
 uint16_t imu_readU16LE(const uint8_t *bytes)

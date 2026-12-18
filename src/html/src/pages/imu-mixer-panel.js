@@ -2,7 +2,7 @@ import {html, LitElement, nothing} from 'lit'
 import {customElement} from 'lit/decorators.js'
 import {elrsState, saveConfig} from '../utils/state.js'
 
-const channels = Array.from({length: 32}, (_, i) => `CH${i + 1}`)
+const channels = Array.from({length: 16}, (_, i) => `CH${i + 1}`)
 const mixChannels = ['Automatic / unassigned', ...channels]
 const switchChannels = ['Disabled', ...channels]
 const modes = ['Off', 'Pre-mix (requires Custom Mixer)', 'Post-mix (left and right)']
@@ -46,7 +46,6 @@ class ImuMixerPanel extends LitElement {
     mixer = elrsState.config['imu-mixer']
     orientation = this.mixer.preset_orientation
     mode = this.mixer.imu_mix_mode
-    driftChannel = this.mixer.ch_calibration
     calibrationId = null
     pendingMount = null
     message = ''
@@ -75,6 +74,8 @@ class ImuMixerPanel extends LitElement {
         this.request = request
         const timeout = setTimeout(() => request.abort(), 3000)
         if (calibrate) {
+            this.pendingMount = null
+            this.calibrationId = null
             this.message = 'Starting mounting calibration…'
             this.starting = true
             this.requestUpdate()
@@ -214,9 +215,7 @@ class ImuMixerPanel extends LitElement {
                         ${this.select('ch_switch', 'IMU mixer enable switch', switchChannels)}
                         ${this.select('ch_calibration', 'Gyro drift calibration switch', switchChannels)}
                     </div>
-                    ${this.driftChannel > 16
-                        ? html`<p role="alert">Choose CH1–CH16 for gyro drift calibration. This receiver only reads 16 RC inputs.</p>`
-                        : html`<p>With the robot still, switch from low to high to zero gyro drift for this session. This leaves the mounting calibration unchanged.</p>`}
+                    <p>With the robot still, switch from low to high to zero gyro drift for this session. This leaves the mounting calibration unchanged.</p>
                     <button type="submit" class="mui-btn mui-btn--primary" ?disabled=${calibrating}>Save</button>
                 </form>
             </div>
@@ -242,9 +241,6 @@ class ImuMixerPanel extends LitElement {
             this.requestUpdate()
         } else if (event.target.name === 'preset_orientation') {
             this.orientation = Number(event.target.value)
-            this.requestUpdate()
-        } else if (event.target.name === 'ch_calibration') {
-            this.driftChannel = Number(event.target.value)
             this.requestUpdate()
         }
     }

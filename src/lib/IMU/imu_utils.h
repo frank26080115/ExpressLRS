@@ -6,6 +6,7 @@
 
 // Unaligned reads from sensor registers and packets.
 uint32_t imu_readU32LE(const uint8_t *bytes);
+uint32_t imu_readU24LE(const uint8_t *bytes);
 uint16_t imu_readU16LE(const uint8_t *bytes);
 int16_t imu_readI16LE(const uint8_t *bytes);
 int16_t imu_readI16BE(const uint8_t *bytes);
@@ -24,6 +25,12 @@ struct ImuReading
     float yaw_rate_dps;       // Angular velocity about the robot's up axis
 };
 
+// Local deadlines for independent steering, status and driver recovery decisions.
+constexpr uint32_t IMU_SAMPLE_TIMEOUT_US = 100000;
+constexpr uint32_t IMU_STATUS_TIMEOUT_US = 500000;
+constexpr uint32_t IMU_RECOVERY_TIMEOUT_US = 5000000;
+
+uint32_t imu_attitude_interval(const ImuReading &previous, const imu_raw_data_t &sample);
 void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32_t elapsedUs);
 crsf_sensor_attitude_t imu_crsf_attitude(const ImuReading &reading, const ImuQuaternion &mount, bool error);
 

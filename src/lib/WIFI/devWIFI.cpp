@@ -385,7 +385,17 @@ static void SampleVoltageSources(AsyncWebServerRequest *request, JsonVariant &js
 #if defined(TARGET_RX) && defined(PLATFORM_ESP32) && defined(BUILD_SHREW_IMU)
 static void imu_mixer_to_json(JsonObject obj)
 {
-  const imu_mixer_t &mixer = *config.GetImuMixer();
+  // Older settings allowed CH17-32. Keep full-config saves valid without
+  // turning an invalid switch into always-on or activating automatic outputs.
+  imu_mixer_t mixer = *config.GetImuMixer();
+  if (mixer.ch_switch > CRSF_NUM_CHANNELS ||
+      (mixer.imu_mix_mode == IMUMIXMODE_POST &&
+       (mixer.ch_left > CRSF_NUM_CHANNELS || mixer.ch_right > CRSF_NUM_CHANNELS)))
+    mixer.imu_mix_mode = IMUMIXMODE_OFF;
+  if (mixer.ch_left > CRSF_NUM_CHANNELS) mixer.ch_left = 0;
+  if (mixer.ch_right > CRSF_NUM_CHANNELS) mixer.ch_right = 0;
+  if (mixer.ch_switch > CRSF_NUM_CHANNELS) mixer.ch_switch = 0;
+  if (mixer.ch_calibration > CRSF_NUM_CHANNELS) mixer.ch_calibration = 0;
   obj["imu_mix_mode"] = mixer.imu_mix_mode;
   obj["ch_left"] = mixer.ch_left;
   obj["ch_right"] = mixer.ch_right;
@@ -411,8 +421,8 @@ static bool json_to_imu_mixer(JsonObjectConst obj, imu_mixer_t &mixer)
   };
   JsonArrayConst quaternion = obj["calibration_quaternion"].as<JsonArrayConst>();
   if (!inRange(obj["imu_mix_mode"], IMUMIXMODE_POST) ||
-      !inRange(obj["ch_left"], 32) || !inRange(obj["ch_right"], 32) ||
-      !inRange(obj["ch_switch"], 32) || !inRange(obj["ch_calibration"], 32) ||
+      !inRange(obj["ch_left"], CRSF_NUM_CHANNELS) || !inRange(obj["ch_right"], CRSF_NUM_CHANNELS) ||
+      !inRange(obj["ch_switch"], CRSF_NUM_CHANNELS) || !inRange(obj["ch_calibration"], CRSF_NUM_CHANNELS) ||
       !obj["correction_gain"].is<int16_t>() || !isNumber(obj["steering_intention_rate"]) ||
       !inRange(obj["movement_intention_start"], 500) || !inRange(obj["movement_intention_max"], 500) ||
       !inRange(obj["preset_orientation"], IMU_Y_DOWN) ||

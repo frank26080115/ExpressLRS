@@ -48,7 +48,9 @@ struct imu_raw_data_t
 {
     ImuSensor sensor;
     bool hasGyroBias; // Hardware supplies the bias or has already removed it.
-    uint32_t timestamp; // microseconds at acquisition
+    uint32_t timestamp; // Local micros() at receipt. All timeouts use this clock.
+    uint16_t sensorTime; // Optional wrapping sensor counter for Mahony integration only.
+    uint16_t sensorTickUs; // Zero when the measurement has no sensor timestamp.
     int16_t accel[3];
     int16_t gyro[3];
     ImuQuaternion attitude;

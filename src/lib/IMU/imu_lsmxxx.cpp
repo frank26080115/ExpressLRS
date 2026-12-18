@@ -116,7 +116,10 @@ ImuBase::PollResult LSM6DSV16X::poll(imu_raw_data_t &sample)
 {
     uint8_t status[2];
     if (!readRegister(FIFO_STATUS1, status, sizeof(status)))
+    {
+        fifo = {};
         return PollResult::Error;
+    }
 
     // Bound I2C time and never feed an old backlog to steering as fresh data.
     constexpr size_t maxWords = 12; // Three time slots, 84 bytes on ESP32 Wire
@@ -134,7 +137,10 @@ ImuBase::PollResult LSM6DSV16X::poll(imu_raw_data_t &sample)
     uint8_t data[maxWords * LSM6DSV16XFifo::WORD_SIZE];
     const size_t size = count * LSM6DSV16XFifo::WORD_SIZE;
     if (!readRegister(FIFO_DATA_OUT_TAG, data, size))
+    {
+        fifo = {}; // A short read can leave a partial slot. Resume on a complete set.
         return PollResult::Error;
+    }
     bool ready = false;
     for (size_t i = 0; i < size; i += LSM6DSV16XFifo::WORD_SIZE)
         ready |= fifo.append(data + i, sample);
