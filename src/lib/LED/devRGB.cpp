@@ -9,6 +9,11 @@
 
 #if !defined(BUILD_DISABLE_RGB_LED)
 
+#if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
+#include "devImu.h"
+#include <math.h>
+#endif
+
 static uint8_t pixelCount;
 static uint8_t *statusLEDs;
 static uint8_t statusLEDcount;
@@ -508,6 +513,15 @@ void rgbled_dynamicUpdate()
         if (use_dynamic_led)
         {
             blinkyColor.h = (accum / 32) & 0xFF;
+#if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
+            ImuStatus status;
+            imu_getStatus(status);
+            if (status.reading.raw.hasSensor() && !status.error && isfinite(status.reading.yaw_deg))
+            {
+                // Offset the channel hue by one color wheel per robot turn, even with steering correction off.
+                blinkyColor.h += lroundf(status.reading.yaw_deg * (256.0f / 360.0f));
+            }
+#endif
         }
         else {
             blinkyColor.h = ExpressLRS_currAirRate_Modparams->index * 256 / RATE_MAX;

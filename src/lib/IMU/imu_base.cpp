@@ -7,7 +7,7 @@
 #include "imu_base.h"
 #include "imu_bmi160.h"
 #include "imu_lsm6dsv16x.h"
-#include "imu_mpu6050.h"
+#include "imu_mpu6xxx.h"
 #include <new>
 #include <Wire.h>
 #include <freertos/FreeRTOS.h>
@@ -47,7 +47,7 @@ struct ImuI2CBase::IdRegisters
 
 std::unique_ptr<ImuI2CBase> ImuI2CBase::create()
 {
-    // Prefer on-chip fusion, then BMI160, then MPU6050, regardless of AD0.
+    // Prefer on-chip fusion, then BMI160, then the MPU family, regardless of AD0.
     const IdRegisters ids = detect();
     using Driver = std::unique_ptr<ImuI2CBase>;
     if (const uint8_t address = ids.stWhoAmI.addressFor(0x70))
@@ -55,7 +55,9 @@ std::unique_ptr<ImuI2CBase> ImuI2CBase::create()
     if (const uint8_t address = ids.bmiOrIcmChipId.addressFor(0xD1))
         return Driver(new (std::nothrow) BMI160(address));
     if (const uint8_t address = ids.mpuOrIcmWhoAmI.addressFor(0x68))
-        return Driver(new (std::nothrow) MPU6050(address));
+        return Driver(new (std::nothrow) MPU6xxx(address, ImuSensor::MPU6050));
+    if (const uint8_t address = ids.mpuOrIcmWhoAmI.addressFor(0x70))
+        return Driver(new (std::nothrow) MPU6xxx(address, ImuSensor::MPU6500));
 
     return nullptr;
 }

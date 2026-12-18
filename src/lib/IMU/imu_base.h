@@ -11,6 +11,7 @@ struct ImuQuaternion
     ImuQuaternion normalized() const;
 };
 
+// Identify the part independently of the driver class shared by related models.
 // 7-bit I2C addresses followed by ID register = expected value.
 // Each signature distinguishes the listed candidates at that address. Other
 // parts can share an ID, so a match alone does not guarantee the exact model.
@@ -20,6 +21,7 @@ enum class ImuSensor : uint8_t
     MPU6050,        // 0x68 or 0x69    WHO_AM_I 0x75 = 0x68 (also MPU6000)
     BMI160,         // 0x68 or 0x69    CHIP_ID  0x00 = 0xD1
     LSM6DSV16X,     // 0x6A or 0x6B    WHO_AM_I 0x0F = 0x70 (also LSM6DSV and LSM6DSV32X)
+    MPU6500,        // 0x68 or 0x69    WHO_AM_I 0x75 = 0x70
 
     // TODO
     // BNO055,      // 0x28 or 0x29    CHIP_ID  0x00 = 0xA0 (page 0)
