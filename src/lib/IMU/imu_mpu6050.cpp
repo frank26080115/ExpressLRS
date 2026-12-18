@@ -1,7 +1,15 @@
+// -----------------------------------------------------------------------------
+// Includes
+// -----------------------------------------------------------------------------
+
 #if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
 
 #include "imu_mpu6050.h"
 #include <Arduino.h>
+
+// -----------------------------------------------------------------------------
+// Configuration
+// -----------------------------------------------------------------------------
 
 namespace
 {
@@ -15,11 +23,16 @@ constexpr uint8_t PWR_MGMT_1 = 0x6B;
 constexpr uint8_t WHO_AM_I = 0x75;
 constexpr uint8_t DATA_READY = 0x01;
 
-int16_t readAxisBE(const uint8_t *bytes)
-{
-    return static_cast<int16_t>((bytes[0] << 8) | bytes[1]);
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
+
+int16_t readAxisBE(const uint8_t *bytes);
 }
-}
+
+// -----------------------------------------------------------------------------
+// Main Flow
+// -----------------------------------------------------------------------------
 
 bool MPU6050::initialize()
 {
@@ -57,6 +70,18 @@ ImuBase::PollResult MPU6050::poll(imu_raw_data_t &sample)
         sample.gyro[axis] = readAxisBE(&data[9 + axis * 2]);
     }
     return PollResult::Sample;
+}
+
+// -----------------------------------------------------------------------------
+// Small Helpers
+// -----------------------------------------------------------------------------
+
+namespace
+{
+int16_t readAxisBE(const uint8_t *bytes)
+{
+    return static_cast<int16_t>((bytes[0] << 8) | bytes[1]);
+}
 }
 
 #endif

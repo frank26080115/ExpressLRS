@@ -1,87 +1,25 @@
+// -----------------------------------------------------------------------------
+// Includes
+// -----------------------------------------------------------------------------
+
 #if defined(TARGET_NATIVE) || (defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32))
 
 #include "imu_utils.h"
 #include "MahonyAHRS.h"
 #include <math.h>
 
-ImuQuaternion ImuQuaternion::normalized() const
-{
-    const float norm = sqrtf(w*w + x*x + y*y + z*z);
-    if (!isfinite(norm) || norm < 1e-6f)
-        return {1, 0, 0, 0};
-    return {w/norm, x/norm, y/norm, z/norm};
-}
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
 
-ImuQuaternion imu_mounting(const imu_mixer_t &mixer)
-{
-    constexpr float s = 0.70710678f; // sin(45 degrees) = cos(45 degrees)
-    switch (mixer.preset_orientation)
-    {
-    case IMU_Z_UP:   return {1, 0, 0, 0};
-    case IMU_Z_DOWN: return {0, 1, 0, 0};
-    case IMU_X_UP:   return {s, 0, -s, 0};
-    case IMU_X_DOWN: return {s, 0, s, 0};
-    case IMU_Y_UP:   return {s, s, 0, 0};
-    case IMU_Y_DOWN: return {s, -s, 0, 0};
-    case IMU_CUSTOM:
-        return ImuQuaternion{mixer.calibration_quaternion[0], mixer.calibration_quaternion[1],
-                             mixer.calibration_quaternion[2], mixer.calibration_quaternion[3]}.normalized();
-    }
-    return {1, 0, 0, 0};
-}
+static ImuQuaternion levelRotation(const float a[3]);
+static ImuQuaternion robotToWorld(const ImuQuaternion &q, const ImuQuaternion &m);
+static float yawRadians(const ImuQuaternion &q);
+static int16_t encodeAngle(float radians);
 
-// A stationary accelerometer measures up. Gravity determines tilt but cannot
-// determine a compass heading. Rotate the measured up vector to robot +Z.
-static ImuQuaternion levelRotation(const float a[3])
-{
-    const float x = a[0], y = a[1], z = a[2];
-    const float length = sqrtf(x*x + y*y + z*z);
-    if (z < -0.999f * length)
-    {
-        // Near upside down, start with the same X half-turn as the Z-down preset.
-        return ImuQuaternion{y, length - z, 0, x}.normalized();
-    }
-    return ImuQuaternion{length + z, y, -x, 0}.normalized();
-}
-
-// Robot to world = sensor to world * inverse(sensor to robot).
-static ImuQuaternion robotToWorld(const ImuQuaternion &q, const ImuQuaternion &m)
-{
-    return {
-        q.w*m.w + q.x*m.x + q.y*m.y + q.z*m.z,
-        q.x*m.w - q.w*m.x - q.y*m.z + q.z*m.y,
-        q.y*m.w - q.w*m.y - q.z*m.x + q.x*m.z,
-        q.z*m.w - q.w*m.z - q.x*m.y + q.y*m.x
-    };
-}
-
-static float yawRadians(const ImuQuaternion &q)
-{
-    return atan2f(2*(q.w*q.z + q.x*q.y), 1 - 2*(q.y*q.y + q.z*q.z));
-}
-
-static int16_t encodeAngle(float radians)
-{
-    // EdgeTX ignores 0xFFFF. Send zero for the tiny angle that rounds to -1.
-    const int16_t value = int16_t(roundf(radians * 10000.0f));
-    return value == -1 ? 0 : htobe16(value);
-}
-
-crsf_sensor_attitude_t imu_crsf_attitude(const ImuReading &reading, const ImuQuaternion &mount, bool error)
-{
-    if (error || !reading.raw.sensor)
-    {
-        // Outside the physical angle range, for EdgeTX logical switches.
-        const int16_t fault = htobe16(error ? INT16_MIN : INT16_MAX);
-        return {fault, fault, fault};
-    }
-
-    const ImuQuaternion q = robotToWorld(reading.quaternion, mount).normalized();
-    const float sinPitch = 2*(q.w*q.y - q.z*q.x);
-    const float pitch = asinf(fmaxf(-1, fminf(1, sinPitch)));
-    const float roll = atan2f(2*(q.w*q.x + q.y*q.z), 1 - 2*(q.x*q.x + q.y*q.y));
-    return {encodeAngle(pitch), encodeAngle(roll), encodeAngle(yawRadians(q))};
-}
+// -----------------------------------------------------------------------------
+// Main Flow
+// -----------------------------------------------------------------------------
 
 void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32_t elapsedUs)
 {
@@ -114,6 +52,26 @@ void imu_update_attitude(ImuReading &reading, const ImuQuaternion &mount, uint32
                          + (1 - 2*(m.x*m.x + m.y*m.y))*g[2];
 }
 
+crsf_sensor_attitude_t imu_crsf_attitude(const ImuReading &reading, const ImuQuaternion &mount, bool error)
+{
+    if (error || !reading.raw.sensor)
+    {
+        // Outside the physical angle range, for EdgeTX logical switches.
+        const int16_t fault = htobe16(error ? INT16_MIN : INT16_MAX);
+        return {fault, fault, fault};
+    }
+
+    const ImuQuaternion q = robotToWorld(reading.quaternion, mount).normalized();
+    const float sinPitch = 2*(q.w*q.y - q.z*q.x);
+    const float pitch = asinf(fmaxf(-1, fminf(1, sinPitch)));
+    const float roll = atan2f(2*(q.w*q.x + q.y*q.z), 1 - 2*(q.x*q.x + q.y*q.y));
+    return {encodeAngle(pitch), encodeAngle(roll), encodeAngle(yawRadians(q))};
+}
+
+// -----------------------------------------------------------------------------
+// Feature Logic
+// -----------------------------------------------------------------------------
+
 ImuStillSamples::Result ImuStillSamples::add(const ImuReading &reading)
 {
     if (!count)
@@ -138,6 +96,24 @@ ImuStillSamples::Result ImuStillSamples::add(const ImuReading &reading)
     return reading.raw.timestamp - startUs >= 1000000U && count >= 50 ? Result::Ready : Result::Sampling;
 }
 
+ImuQuaternion imu_mounting(const imu_mixer_t &mixer)
+{
+    constexpr float s = 0.70710678f; // sin(45 degrees) = cos(45 degrees)
+    switch (mixer.preset_orientation)
+    {
+    case IMU_Z_UP:   return {1, 0, 0, 0};
+    case IMU_Z_DOWN: return {0, 1, 0, 0};
+    case IMU_X_UP:   return {s, 0, -s, 0};
+    case IMU_X_DOWN: return {s, 0, s, 0};
+    case IMU_Y_UP:   return {s, s, 0, 0};
+    case IMU_Y_DOWN: return {s, -s, 0, 0};
+    case IMU_CUSTOM:
+        return ImuQuaternion{mixer.calibration_quaternion[0], mixer.calibration_quaternion[1],
+                             mixer.calibration_quaternion[2], mixer.calibration_quaternion[3]}.normalized();
+    }
+    return {1, 0, 0, 0};
+}
+
 ImuQuaternion ImuStillSamples::mounting() const
 {
     return levelRotation(accelSum);
@@ -147,6 +123,59 @@ void ImuStillSamples::gyroBias(float bias[3]) const
 {
     for (unsigned i = 0; i < 3; ++i)
         bias[i] = gyroSum[i] / count;
+}
+
+// -----------------------------------------------------------------------------
+// Supporting Functions
+// -----------------------------------------------------------------------------
+
+// A stationary accelerometer measures up. Gravity determines tilt but cannot
+// determine a compass heading. Rotate the measured up vector to robot +Z.
+static ImuQuaternion levelRotation(const float a[3])
+{
+    const float x = a[0], y = a[1], z = a[2];
+    const float length = sqrtf(x*x + y*y + z*z);
+    if (z < -0.999f * length)
+    {
+        // Near upside down, start with the same X half-turn as the Z-down preset.
+        return ImuQuaternion{y, length - z, 0, x}.normalized();
+    }
+    return ImuQuaternion{length + z, y, -x, 0}.normalized();
+}
+
+// Robot to world = sensor to world * inverse(sensor to robot).
+static ImuQuaternion robotToWorld(const ImuQuaternion &q, const ImuQuaternion &m)
+{
+    return {
+        q.w*m.w + q.x*m.x + q.y*m.y + q.z*m.z,
+        q.x*m.w - q.w*m.x - q.y*m.z + q.z*m.y,
+        q.y*m.w - q.w*m.y - q.z*m.x + q.x*m.z,
+        q.z*m.w - q.w*m.z - q.x*m.y + q.y*m.x
+    };
+}
+
+ImuQuaternion ImuQuaternion::normalized() const
+{
+    const float norm = sqrtf(w*w + x*x + y*y + z*z);
+    if (!isfinite(norm) || norm < 1e-6f)
+        return {1, 0, 0, 0};
+    return {w/norm, x/norm, y/norm, z/norm};
+}
+
+// -----------------------------------------------------------------------------
+// Small Helpers
+// -----------------------------------------------------------------------------
+
+static int16_t encodeAngle(float radians)
+{
+    // EdgeTX ignores 0xFFFF. Send zero for the tiny angle that rounds to -1.
+    const int16_t value = int16_t(roundf(radians * 10000.0f));
+    return value == -1 ? 0 : htobe16(value);
+}
+
+static float yawRadians(const ImuQuaternion &q)
+{
+    return atan2f(2*(q.w*q.z + q.x*q.y), 1 - 2*(q.y*q.y + q.z*q.z));
 }
 
 #endif

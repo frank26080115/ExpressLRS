@@ -1,3 +1,7 @@
+// -----------------------------------------------------------------------------
+// Includes
+// -----------------------------------------------------------------------------
+
 #include "imu_wifi.h"
 
 #if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
@@ -6,12 +10,20 @@
 #include <ESPAsyncWebServer.h>
 #include <AsyncJson.h>
 
-static void writeQuaternion(JsonArray array, const ImuQuaternion &q)
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
+
+static void handleImu(AsyncWebServerRequest *request);
+static void writeQuaternion(JsonArray array, const ImuQuaternion &q);
+
+// -----------------------------------------------------------------------------
+// Main Flow
+// -----------------------------------------------------------------------------
+
+void imu_setupServer(AsyncWebServer *srv)
 {
-    array.add(q.w);
-    array.add(q.x);
-    array.add(q.y);
-    array.add(q.z);
+    srv->on("/imu", HTTP_GET, handleImu);
 }
 
 static void handleImu(AsyncWebServerRequest *request)
@@ -61,9 +73,16 @@ static void handleImu(AsyncWebServerRequest *request)
     request->send(response);
 }
 
-void imu_setupServer(AsyncWebServer *srv)
+// -----------------------------------------------------------------------------
+// Small Helpers
+// -----------------------------------------------------------------------------
+
+static void writeQuaternion(JsonArray array, const ImuQuaternion &q)
 {
-    srv->on("/imu", HTTP_GET, handleImu);
+    array.add(q.w);
+    array.add(q.x);
+    array.add(q.y);
+    array.add(q.z);
 }
 
 #endif

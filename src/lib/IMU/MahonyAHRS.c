@@ -11,45 +11,39 @@
 //
 //=====================================================================================================
 
-//---------------------------------------------------------------------------------------------------
-// Header files
+// -----------------------------------------------------------------------------
+// Includes
+// -----------------------------------------------------------------------------
 
 #include "MahonyAHRS.h"
 #include <math.h>
 
-//---------------------------------------------------------------------------------------------------
-// Definitions
+// -----------------------------------------------------------------------------
+// Configuration
+// -----------------------------------------------------------------------------
 
 #define twoKpDef	(2.0f * 1.0f)	// 2 * proportional gain
 #define twoKiDef	(2.0f * 0.0f)	// 2 * integral gain
 
-//---------------------------------------------------------------------------------------------------
-// Variable definitions
+// -----------------------------------------------------------------------------
+// Globals
+// -----------------------------------------------------------------------------
 
 volatile float twoKp = twoKpDef;											// 2 * proportional gain (Kp)
 volatile float twoKi = twoKiDef;											// 2 * integral gain (Ki)
 volatile float q0 = 1.0f, q1 = 0.0f, q2 = 0.0f, q3 = 0.0f;					// quaternion of sensor frame relative to auxiliary frame
 volatile float integralFBx = 0.0f,  integralFBy = 0.0f, integralFBz = 0.0f;	// integral error terms scaled by Ki
 
-//---------------------------------------------------------------------------------------------------
-// Function declarations
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
 
-static float invSqrt(float x) {
-    return 1.0f / sqrtf(x);
-}
+static float invSqrt(float x);
 
-void MahonyAHRSreset(float w, float x, float y, float z) {
-    q0 = w;
-    q1 = x;
-    q2 = y;
-    q3 = z;
-    integralFBx = integralFBy = integralFBz = 0.0f;
-}
+// -----------------------------------------------------------------------------
+// Main Flow
+// -----------------------------------------------------------------------------
 
-//====================================================================================================
-// Functions
-
-//---------------------------------------------------------------------------------------------------
 // AHRS algorithm update
 
 void MahonyAHRSupdate(float gx, float gy, float gz, float ax, float ay, float az, float mx, float my, float mz, float dt) {
@@ -153,7 +147,6 @@ void MahonyAHRSupdate(float gx, float gy, float gz, float ax, float ay, float az
 	q3 *= recipNorm;
 }
 
-//---------------------------------------------------------------------------------------------------
 // IMU algorithm update
 
 void MahonyAHRSupdateIMU(float gx, float gy, float gz, float ax, float ay, float az, float dt) {
@@ -220,4 +213,24 @@ void MahonyAHRSupdateIMU(float gx, float gy, float gz, float ax, float ay, float
 	q1 *= recipNorm;
 	q2 *= recipNorm;
 	q3 *= recipNorm;
+}
+
+// -----------------------------------------------------------------------------
+// Supporting Functions
+// -----------------------------------------------------------------------------
+
+void MahonyAHRSreset(float w, float x, float y, float z) {
+    q0 = w;
+    q1 = x;
+    q2 = y;
+    q3 = z;
+    integralFBx = integralFBy = integralFBz = 0.0f;
+}
+
+// -----------------------------------------------------------------------------
+// Small Helpers
+// -----------------------------------------------------------------------------
+
+static float invSqrt(float x) {
+    return 1.0f / sqrtf(x);
 }

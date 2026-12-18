@@ -1,7 +1,15 @@
+// -----------------------------------------------------------------------------
+// Includes
+// -----------------------------------------------------------------------------
+
 #if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
 
 #include "imu_bmi160.h"
 #include <Arduino.h>
+
+// -----------------------------------------------------------------------------
+// Configuration
+// -----------------------------------------------------------------------------
 
 namespace
 {
@@ -18,11 +26,16 @@ constexpr uint8_t ACC_NORMAL = 0x11;
 constexpr uint8_t GYR_NORMAL = 0x15;
 constexpr uint8_t BOTH_READY = 0xC0;
 
-int16_t readAxisLE(const uint8_t *bytes)
-{
-    return static_cast<int16_t>(bytes[0] | (bytes[1] << 8));
+// -----------------------------------------------------------------------------
+// Function Prototypes
+// -----------------------------------------------------------------------------
+
+int16_t readAxisLE(const uint8_t *bytes);
 }
-}
+
+// -----------------------------------------------------------------------------
+// Main Flow
+// -----------------------------------------------------------------------------
 
 bool BMI160::initialize()
 {
@@ -77,6 +90,18 @@ ImuBase::PollResult BMI160::poll(imu_raw_data_t &sample)
         sample.accel[axis] = readAxisLE(&data[6 + axis * 2]);
     }
     return PollResult::Sample;
+}
+
+// -----------------------------------------------------------------------------
+// Small Helpers
+// -----------------------------------------------------------------------------
+
+namespace
+{
+int16_t readAxisLE(const uint8_t *bytes)
+{
+    return static_cast<int16_t>(bytes[0] | (bytes[1] << 8));
+}
 }
 
 #endif

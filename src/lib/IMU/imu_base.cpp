@@ -1,3 +1,7 @@
+// -----------------------------------------------------------------------------
+// Includes
+// -----------------------------------------------------------------------------
+
 #if defined(TARGET_RX) && defined(BUILD_SHREW_IMU) && defined(PLATFORM_ESP32)
 
 #include "imu_base.h"
@@ -5,15 +9,9 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-void ImuBase::sleep() const
-{
-    vTaskDelay(pdMS_TO_TICKS(1000));
-}
-
-void ImuI2CBase::sleep() const
-{
-    vTaskDelay(1);
-}
+// -----------------------------------------------------------------------------
+// Main Flow
+// -----------------------------------------------------------------------------
 
 bool ImuI2CBase::detect(uint8_t idRegister, uint8_t expectedId, uint8_t addressLow)
 {
@@ -29,6 +27,10 @@ bool ImuI2CBase::detect(uint8_t idRegister, uint8_t expectedId, uint8_t addressL
     }
     return false;
 }
+
+// -----------------------------------------------------------------------------
+// Supporting Functions
+// -----------------------------------------------------------------------------
 
 bool ImuI2CBase::readRegister(uint8_t reg, uint8_t *data, size_t size) const
 {
@@ -47,6 +49,20 @@ bool ImuI2CBase::writeRegister(uint8_t reg, uint8_t value) const
     Wire.write(reg);
     Wire.write(value);
     return Wire.endTransmission() == 0;
+}
+
+// -----------------------------------------------------------------------------
+// Small Helpers
+// -----------------------------------------------------------------------------
+
+void ImuBase::sleep() const
+{
+    vTaskDelay(pdMS_TO_TICKS(1000));
+}
+
+void ImuI2CBase::sleep() const
+{
+    vTaskDelay(1);
 }
 
 #endif
