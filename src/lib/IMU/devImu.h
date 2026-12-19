@@ -13,8 +13,13 @@ struct ImuStatus
     ImuSensor detectedSensor; // Remains known before the first sample and during outages.
     ImuReading reading;
     uint32_t calibrationId;
-    enum class Calibration { Idle, Sampling, Ready, Motion } calibration;
+    enum class Calibration { Idle, Zeroing, Sampling, Ready, Motion } calibration;
     ImuQuaternion mounting;
+    const char *calibrationFailure;
+    float failedGravity;
+
+    bool calibrating() const { return calibration == Calibration::Zeroing || calibration == Calibration::Sampling; }
+    Calibration firstStage() const { return reading.raw.hasGyroBias ? Calibration::Sampling : Calibration::Zeroing; }
 };
 
 struct ImuCorrection;

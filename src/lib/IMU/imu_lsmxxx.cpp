@@ -56,6 +56,7 @@ namespace lsm9ds1
 constexpr uint8_t CTRL_REG1_G = 0x10;
 constexpr uint8_t STATUS_REG = 0x17;
 constexpr uint8_t OUT_X_L_G = 0x18;
+constexpr uint8_t OUT_X_L_XL = 0x28;
 constexpr uint8_t CTRL_REG6_XL = 0x20;
 constexpr uint8_t CTRL_REG8 = 0x22;
 constexpr uint8_t BOTH_READY = 0x03;
@@ -218,10 +219,10 @@ ImuBase::PollResult LSM9DS1::poll(imu_raw_data_t &sample)
     if ((status & BOTH_READY) != BOTH_READY)
         return PollResult::Waiting;
 
-    // DocID025715 section 3.3, figure 7: in combined mode the burst jumps
-    // from gyro Z at 0x1D to accel X at 0x28, skipping the control registers.
+    // Address each bank explicitly. Do not depend on a burst wrapping from
+    // gyro Z to accel X across the intervening control registers.
     uint8_t data[12];
-    if (!readRegister(OUT_X_L_G, data, sizeof(data)))
+    if (!readRegister(OUT_X_L_G, data, 6) || !readRegister(OUT_X_L_XL, data + 6, 6))
         return PollResult::Error;
     if (startupSamples)
     {

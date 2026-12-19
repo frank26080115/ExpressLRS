@@ -62,11 +62,22 @@ static void handleImu(AsyncWebServerRequest *request)
         case ImuStatus::Calibration::Idle:
             obj["calibration"] = "idle";
             break;
+        case ImuStatus::Calibration::Zeroing:
+            obj["calibration"] = "zeroing";
+            break;
         case ImuStatus::Calibration::Sampling:
             obj["calibration"] = "sampling";
             break;
         case ImuStatus::Calibration::Motion:
             obj["calibration"] = "motion";
+            if (status.failedGravity >= 0)
+            {
+                char reason[96];
+                snprintf(reason, sizeof(reason), "Measured gravity %.2f m/s². Expected 8.34 to 11.28 m/s².", status.failedGravity);
+                obj["reason"] = String(reason);
+            }
+            else
+                obj["reason"] = status.calibrationFailure;
             break;
         case ImuStatus::Calibration::Ready:
             obj["calibration"] = "ready";

@@ -92,28 +92,84 @@ crsf_sensor_attitude_t imu_crsf_attitude(const ImuReading &reading, const ImuQua
 // Feature Logic
 // -----------------------------------------------------------------------------
 
-ImuStillSamples::Result ImuStillSamples::add(const ImuReading &reading)
+ImuStillSamples::Result ImuStillSamples::add(const ImuReading &reading, float gyroLimitDps, const float *zeroDps)
 {
     if (!count)
         startUs = reading.raw.timestamp;
 
-    // Reject movement instead of replacing a good calibration with a bad one.
+    float gyro[3];
+    for (unsigned i = 0; i < 3; ++i)
+        gyro[i] = reading.raw.gyroDps(i, reading.properties);
+    if (check(reading.accel_mps2, gyro, gyroLimitDps, zeroDps) == Result::Motion)
+        return Result::Motion;
+    return reading.raw.timestamp - startUs >= 1000000U && count >= 50 ? Result::Ready : Result::Sampling;
+}
+
+// Compare 50 ms averages during desk calibration. One noisy reading among
+// hundreds should not veto a stationary capture. RC zeroing keeps its strict checks.
+ImuStillSamples::Result ImuStillSamples::addFiltered(const ImuReading &reading, float gyroLimitDps, const float *zeroDps)
+{
+    const uint32_t now = reading.raw.timestamp;
+    if (!samples)
+        startUs = blockStart = now;
+    ++samples;
+    ++blockCount;
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        blockAccel[i] += reading.accel_mps2[i];
+        blockGyro[i] += reading.raw.gyroDps(i, reading.properties);
+    }
+    if (now - blockStart < 50000U)
+        return Result::Sampling;
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        blockAccel[i] /= blockCount;
+        blockGyro[i] /= blockCount;
+    }
+    if (check(blockAccel, blockGyro, gyroLimitDps, zeroDps) == Result::Motion)
+        return Result::Motion;
+    for (unsigned i = 0; i < 3; ++i)
+        blockAccel[i] = blockGyro[i] = 0;
+    blockStart = now;
+    blockCount = 0;
+    return now - startUs >= 1000000U && samples >= 50 ? Result::Ready : Result::Sampling;
+}
+
+ImuStillSamples::Result ImuStillSamples::check(const float accel[3], const float gyro[3], float gyroLimitDps, const float *zeroDps)
+{
     float accel2 = 0, gyro2 = 0;
     for (unsigned i = 0; i < 3; ++i)
     {
-        const float a = reading.accel_mps2[i];
-        const float g = reading.raw.gyroDps(i, reading.properties);
-        if (count && (fabsf(a - accelSum[i] / count) > 0.6f || fabsf(g - gyroSum[i] / count) > 1.5f))
+        const float a = accel[i];
+        const float g = gyro[i];
+        if (count && fabsf(a - accelSum[i] / count) > 0.6f)
+            failure = "Acceleration changed by more than 0.6 m/s².";
+        else if (count && fabsf(g - gyroSum[i] / count) > 1.5f)
+            failure = "Gyro rate changed by more than 1.5 deg/s.";
+        if (failure)
             return Result::Motion;
         accel2 += a*a;
-        gyro2 += g*g;
+        // Keep absolute rates in the average so a repeat zero replaces the old bias.
+        const float residual = g - (zeroDps ? zeroDps[i] : 0.0f);
+        gyro2 += residual*residual;
         accelSum[i] += a;
         gyroSum[i] += g;
     }
-    if (accel2 < 9.0f*9.0f || accel2 > 10.6f*10.6f || gyro2 > 5.0f*5.0f)
+    // Mounting uses the direction of gravity. Allow 15% magnitude error
+    // in filtered desk captures, keeping RC zeroing's original limits.
+    const float minGravity = samples ? 0.85f * 9.80665f : 9.0f;
+    const float maxGravity = samples ? 1.15f * 9.80665f : 10.6f;
+    if (accel2 < minGravity*minGravity || accel2 > maxGravity*maxGravity)
+    {
+        gravity = sqrtf(accel2);
+        failure = "Gravity reading outside the accepted range.";
+    }
+    else if (gyro2 > gyroLimitDps*gyroLimitDps)
+        failure = zeroDps ? "Gyro rate exceeds 1.5 deg/s after zeroing." : "Gyro rate too high before mounting calibration.";
+    if (failure)
         return Result::Motion;
     ++count;
-    return reading.raw.timestamp - startUs >= 1000000U && count >= 50 ? Result::Ready : Result::Sampling;
+    return Result::Sampling;
 }
 
 ImuQuaternion imu_mounting(const imu_mixer_t &mixer)

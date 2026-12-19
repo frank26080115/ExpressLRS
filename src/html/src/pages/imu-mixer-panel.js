@@ -131,6 +131,9 @@ class ImuMixerPanel extends LitElement {
     updateCalibration(data) {
         if (data.calibration_id !== this.calibrationId || data.calibration === 'idle') {
             this.message = 'Calibration interrupted. Try again.'
+        } else if (data.calibration === 'zeroing') {
+            this.message = 'Measuring gyro drift. Keep the robot still…'
+            return
         } else if (data.calibration === 'sampling') {
             this.message = 'Measuring mounting orientation. Keep the robot still…'
             return
@@ -140,7 +143,7 @@ class ImuMixerPanel extends LitElement {
             this.querySelector('#preset_orientation').value = '0'
             this.message = ''
         } else {
-            this.message = 'Motion detected. Keep the robot still and try again.'
+            this.message = data.reason ? `Calibration stopped. ${data.reason}` : 'Motion detected. Keep the robot still and try again.'
         }
         this.calibrationId = null
     }
@@ -179,7 +182,8 @@ class ImuMixerPanel extends LitElement {
 
     render() {
         const preMix = this.mode === 1
-        const calibrating = this.starting || this.reading?.calibration === 'sampling'
+        const calibrating = this.starting || this.calibrationId != null ||
+            ['zeroing', 'sampling'].includes(this.reading?.calibration)
         const custom = elrsState.config['custom-mixer']
         const ready = (elrsState.settings['extra-features-avail'] & (1 << 1)) &&
             custom?.ch_throttle && custom.ch_steering && (custom.ch_left || custom.ch_right)
@@ -252,7 +256,9 @@ class ImuMixerPanel extends LitElement {
                     <h3>IMU mounting</h3>
                     ${this.select('preset_orientation', 'Mounting orientation', orientations.map(([label]) => label))}
                     ${this.liveData()}
-                    <p>Yaw is relative and may drift. Mounting calibration sets the up axis. Place the robot on a level surface and hold it still for one second.</p>
+                    <p>Place the robot on a level surface and keep it still until calibration finishes (about 1–2 seconds).
+                        The receiver measures gyro drift for this session before setting the up axis, unless the IMU already compensates for drift.
+                        Yaw is relative and may drift.</p>
                     <button type="button" class="mui-btn mui-btn--primary" ?disabled=${!this.reading?.quaternion || calibrating}
                             @click=${() => this.readImu(true)}>Calibrate mounting</button>
                     <div role="status">${this.message || (this.pendingMount ? 'Custom mounting measured. Save with custom selected to apply it.' : '')}</div>

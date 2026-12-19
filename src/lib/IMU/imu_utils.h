@@ -38,11 +38,18 @@ class ImuStillSamples
 {
 public:
     enum class Result { Sampling, Ready, Motion };
-    Result add(const ImuReading &reading);
+    Result add(const ImuReading &reading, float gyroLimitDps = 5.0f, const float *zeroDps = nullptr);
+    Result addFiltered(const ImuReading &reading, float gyroLimitDps, const float *zeroDps);
+    const char *failure = nullptr;
+    float gravity = -1; // Only populated on a failed gravity check.
     ImuQuaternion mounting() const;
     void gyroBias(float bias[3]) const;
 
 private:
+    Result check(const float accel[3], const float gyro[3], float gyroLimitDps, const float *zeroDps);
+    uint32_t blockStart = 0;
+    unsigned samples = 0, blockCount = 0;
+    float blockAccel[3] = {}, blockGyro[3] = {};
     uint32_t startUs = 0;
     unsigned count = 0;
     float accelSum[3] = {};

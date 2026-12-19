@@ -45,6 +45,7 @@ static int start();
 static int timeout();
 static void imu_thread();
 static void imu_process_samples();
+static void updateMounting(ImuStatus &status, uint32_t request, float bias[3]);
 static void updateDrift(const ImuReading &reading, uint8_t channel, float bias[3]);
 static void publish(const ImuStatus &status, const ImuCorrection &terms);
 
@@ -164,7 +165,6 @@ static void imu_thread()
 static void imu_process_samples()
 {
     static ImuStatus status;
-    static ImuStillSamples capture;
     static float bias[3];
     static ImuSensor biasSensor = ImuSensor::Undetected;
     ImuReading &reading = status.reading;
@@ -202,26 +202,10 @@ static void imu_process_samples()
             reading.gyro_dps[axis] = sample.gyroDps(axis, reading.properties) - (sample.hasGyroBias ? 0.0f : bias[axis]);
         }
         imu_update_attitude(reading, mount, elapsedUs);
-        if (!sample.hasGyroBias)
+        if (request != status.calibrationId || status.calibrating())
+            updateMounting(status, request, bias);
+        else if (!sample.hasGyroBias)
             updateDrift(reading, mixer.ch_calibration, bias);
-
-        if (request != status.calibrationId)
-        {
-            status.calibrationId = request;
-            status.calibration = ImuStatus::Calibration::Sampling;
-            capture = {};
-        }
-        if (status.calibration == ImuStatus::Calibration::Sampling)
-        {
-            const auto result = capture.add(reading);
-            if (result == ImuStillSamples::Result::Ready)
-            {
-                status.mounting = capture.mounting();
-                status.calibration = ImuStatus::Calibration::Ready;
-            }
-            else if (result == ImuStillSamples::Result::Motion)
-                status.calibration = ImuStatus::Calibration::Motion;
-        }
         status.error = false;
         publish(status, ImuCorrection::prepare(mixer, reading.yaw_rate_dps));
     }
@@ -268,6 +252,50 @@ void imu_sendTelemetry(uint32_t nowMs)
 // Supporting Functions
 // -----------------------------------------------------------------------------
 
+static void updateMounting(ImuStatus &status, uint32_t request, float bias[3])
+{
+    using Stage = ImuStatus::Calibration;
+    static ImuStillSamples capture;
+    static float candidate[3];
+    const ImuReading &reading = status.reading;
+    if (request != status.calibrationId)
+    {
+        updateDrift(reading, 0, bias); // Cancel any competing RC capture.
+        status.calibrationId = request;
+        status.calibration = status.firstStage();
+        capture = {};
+    }
+
+    // A stationary gyro can exceed the usual 5 deg/s motion threshold.
+    // During the explicit web calibration assume a steady offset is drift.
+    // Retain gravity and variation checks, and reject gross rotation.
+    const bool zeroing = status.calibration == Stage::Zeroing;
+    const float limit = zeroing ? 30.0f : (reading.raw.hasGyroBias ? 5.0f : 1.5f);
+    const auto result = capture.addFiltered(reading, limit, zeroing || reading.raw.hasGyroBias ? nullptr : candidate);
+    if (result == ImuStillSamples::Result::Motion)
+    {
+        status.calibrationFailure = capture.failure;
+        status.failedGravity = capture.gravity;
+        status.calibration = Stage::Motion;
+    }
+    else if (result == ImuStillSamples::Result::Ready)
+    {
+        if (zeroing)
+        {
+            capture.gyroBias(candidate);
+            capture = {};
+            status.calibration = Stage::Sampling;
+            return;
+        }
+        // Commit only after a second, independent window confirms the zero.
+        // A bump or interrupted capture leaves the previous session bias intact.
+        if (!reading.raw.hasGyroBias)
+            memcpy(bias, candidate, sizeof(candidate));
+        status.mounting = capture.mounting();
+        status.calibration = Stage::Ready;
+    }
+}
+
 // Runtime gyro zeroing needs a low-to-high transition on a live RC link.
 // The bias is local to this sensor session and never changes the mounting.
 static void updateDrift(const ImuReading &reading, uint8_t channel, float bias[3])
@@ -308,15 +336,14 @@ bool imu_getStatus(ImuStatus &status, bool startCalibration)
         status.reading = {};
         status.error = true;
     }
-    const bool busy = requestedCalibration != status.calibrationId ||
-                      status.calibration == ImuStatus::Calibration::Sampling;
+    const bool busy = requestedCalibration != status.calibrationId || status.calibrating();
     const bool accepted = startCalibration && status.reading.raw.hasSensor() && !busy;
     if (accepted)
         ++requestedCalibration;
     if (requestedCalibration != status.calibrationId)
     {
         status.calibrationId = requestedCalibration;
-        status.calibration = ImuStatus::Calibration::Sampling;
+        status.calibration = status.firstStage();
     }
     portEXIT_CRITICAL(&statusLock);
     return !startCalibration || accepted;
